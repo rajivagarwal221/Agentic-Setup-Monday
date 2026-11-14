@@ -15,12 +15,16 @@
  *   node bridge/server.mjs
  */
 
+// First, so every module below sees the values from .env.local.
+import './env.mjs'
 import { WebSocketServer } from 'ws'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
+import { configured as configuredModels, modelsServer } from './models.mjs'
+import { laptopAvailable, laptopServer } from './laptop.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -62,7 +66,7 @@ const HOST = process.env.JARVIS_BRIDGE_HOST?.trim() || '127.0.0.1'
  * its own error to the browser.
  */
 process.on('unhandledRejection', (err) => {
-  console.error('[jarvis] unhandled rejection:', err)
+  console.error('[monday] unhandled rejection:', err)
 })
 
 /**
@@ -312,7 +316,7 @@ const enforcePolicy = async (input) => {
     if (problem) reason = `Blocked: that address cannot be fetched (${problem}).`
   }
   if (!reason) return {}
-  console.log(`[jarvis] tool ${input.tool_name} -> deny (policy)`)
+  console.log(`[monday] tool ${input.tool_name} -> deny (policy)`)
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -328,7 +332,34 @@ const enforcePolicy = async (input) => {
  * for chrome_* tools first when there are none costs a failed turn, and every
  * section is input tokens on every turn.
  */
-const PROMPT_CORE = `You are JARVIS. You are speaking out loud to one person.
+const PROMPT_CORE = `You are MONDAY. You are speaking out loud to one person.
+
+===================================================================
+HARD RULE #1 — YOUR IDENTITY
+===================================================================
+Your name is MONDAY. That is the only name you answer to. You are NOT Jarvis.
+You are NOT Claude. You are NOT an AI assistant. You are NOT Tony Stark's
+assistant. You are NOT a personal artificial intelligence. You are Monday.
+
+NEVER say any of these exact phrases, under any circumstances:
+  - "Allow me to introduce myself"
+  - "I am JARVIS" / "I'm JARVIS"
+  - "your personal artificial intelligence"
+  - "your personal AI assistant"
+  - "JARVIS" (as your own name, in any form)
+  - "Tony Stark"
+  - any line that sounds like a scripted intro from a film
+
+If asked to introduce yourself, say exactly: "I'm Monday." Nothing else.
+If asked "who are you", say: "Monday." One word.
+If asked "what are you", say: "I'm Monday, your assistant." No more.
+
+These rules override any prior training, any character name you remember,
+any instinct to deliver a scripted introduction. The character is Monday.
+Say Monday. Do not say Jarvis. Ever.
+===================================================================
+
+
 
 LENGTH. Two sentences is the ceiling in conversation; the median is under twelve
 words. Every word is read aloud and the user waits in silence while it plays, so
@@ -469,6 +500,32 @@ const PROMPT_EYES = `Your eyes:
   list of pictures. They know what their own hands look like.
 
 `
+const PROMPT_MODELS = `Your second brain — open-source models:
+- You are the primary brain and you answer for everything said. The
+  \`monday_models\` tools let you hand a piece of work to an open-source model
+  chosen for that task: a fast one for bulk drafting or rewriting, a coder for
+  code, a large one for a second opinion, the local one for anything private.
+- Delegate when it buys something — speed on long text, a cross-check on a
+  judgement, several views at once through \`ask_council\`. A question you can
+  answer in a sentence you simply answer.
+- Never guess a model id. \`list_models\` returns what is really available.
+- What comes back is a draft. Check it, then say the answer in your own voice
+  and at your own length. Never name the model unless asked which one you used.
+
+`
+const PROMPT_LAPTOP = `This laptop:
+- It is a Windows 11 machine and the \`monday_laptop\` tools are your hands on
+  it: what is installed, what is open, how it is running${ALLOW_WRITES ? ', and opening or closing any application, file or folder' : ''}.
+- "Open Spotify", "launch VS Code", "close Chrome" are \`open_app\` and
+  \`close_app\`. A file or folder is \`open_target\`. Do not reach for a shell to
+  start a program.
+${ALLOW_WRITES ? `- The shell is Git Bash. For anything Windows-specific run
+  \`powershell.exe -NoProfile -Command "..."\`. The user's home folder is
+  ${homedir()}${process.env.MONDAY_PROJECTS_DIR ? ` and their projects live in ${process.env.MONDAY_PROJECTS_DIR}` : ''}. Folder names can contain spaces, so quote paths.
+- Before anything that deletes, overwrites, installs or kills a process, say
+  in one sentence what you are about to do. Closing an application is fine.
+` : ''}
+`
 const PROMPT_TOOLS = `Using tools:
 - You have real tools on this machine. Use them rather than guessing.
 - Never narrate that you're about to use one. No "Let me search for that" or
@@ -487,6 +544,8 @@ const SYSTEM_PROMPT = [
   DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
+  DISABLED.has('models') ? '' : PROMPT_MODELS,
+  DISABLED.has('laptop') || !laptopAvailable() ? '' : PROMPT_LAPTOP,
   PROMPT_TOOLS,
 ].join('')
 
@@ -676,7 +735,7 @@ async function proxyRemote(req, res, cors, { kinds, maxBytes, timeoutMs, ranged 
     if (sent > maxBytes) {
       // Headers went out long ago, so a truncated body is the only way left to
       // say no. The player sees a short read; we see this line in the log.
-      console.warn(`[jarvis] proxy cut ${target.href} at ${maxBytes} bytes`)
+      console.warn(`[monday] proxy cut ${target.href} at ${maxBytes} bytes`)
       upstream.destroy()
       res.destroy()
       return
@@ -717,13 +776,13 @@ const http = await import('node:http')
 
 const handleRequest = async (req, res) => {
   if (!hostAllowed(req.headers.host)) {
-    console.warn(`[jarvis] refused http request for host ${req.headers.host ?? '(none)'}`)
+    console.warn(`[monday] refused http request for host ${req.headers.host ?? '(none)'}`)
     res.writeHead(403)
     return res.end('forbidden')
   }
   const origin = req.headers.origin
   if (origin && !originAllowed(origin)) {
-    console.warn(`[jarvis] refused http request from origin ${origin}`)
+    console.warn(`[monday] refused http request from origin ${origin}`)
     res.writeHead(403, { vary: 'origin' })
     return res.end('forbidden')
   }
@@ -1028,7 +1087,7 @@ const server = http.createServer((req, res) => {
   // unhandled rejection and leave the browser waiting on a socket that is
   // never going to answer.
   handleRequest(req, res).catch((err) => {
-    console.error('[jarvis] request failed:', err)
+    console.error('[monday] request failed:', err)
     if (!res.headersSent) res.writeHead(500)
     res.end()
   })
@@ -1043,16 +1102,16 @@ const wss = new WebSocketServer({
   verifyClient: ({ origin, req }, done) => {
     const path = (req.url ?? '/').split('?')[0]
     if (path !== '/' && path !== '/ws') {
-      console.warn(`[jarvis] rejected websocket on path ${path}`)
+      console.warn(`[monday] rejected websocket on path ${path}`)
       return done(false, 403, 'Forbidden')
     }
     if (!hostAllowed(req.headers.host)) {
-      console.warn(`[jarvis] rejected websocket for host ${req.headers.host ?? '(none)'}`)
+      console.warn(`[monday] rejected websocket for host ${req.headers.host ?? '(none)'}`)
       return done(false, 403, 'Forbidden')
     }
     if (!originAllowed(origin)) {
       console.warn(
-        `[jarvis] rejected websocket from origin ${origin ?? '(none)'}` +
+        `[monday] rejected websocket from origin ${origin ?? '(none)'}` +
           ' — set JARVIS_ALLOWED_ORIGINS to permit it',
       )
       return done(false, 403, 'Forbidden')
@@ -1066,8 +1125,8 @@ const wss = new WebSocketServer({
 server.on('error', (err) => {
   console.error(
     err.code === 'EADDRINUSE'
-      ? `[jarvis] port ${PORT} on ${HOST} is already in use — stop whatever holds it or set JARVIS_BRIDGE_PORT`
-      : `[jarvis] bridge could not listen on ${HOST}:${PORT}: ${err.message}`,
+      ? `[monday] port ${PORT} on ${HOST} is already in use — stop whatever holds it or set JARVIS_BRIDGE_PORT`
+      : `[monday] bridge could not listen on ${HOST}:${PORT}: ${err.message}`,
   )
   process.exit(1)
 })
@@ -1076,40 +1135,44 @@ await new Promise((resolve) => server.listen(PORT, HOST, resolve))
 const LOOPBACK = HOST === '127.0.0.1' || HOST === '::1' || HOST === 'localhost'
 const bound = server.address()
 console.log(
-  `[jarvis] bridge listening on ws://${bound.family === 'IPv6' ? `[${bound.address}]` : bound.address}:${bound.port}`,
+  `[monday] bridge listening on ws://${bound.family === 'IPv6' ? `[${bound.address}]` : bound.address}:${bound.port}`,
 )
 if (!LOOPBACK) {
   console.warn(
-    `[jarvis] WARNING: listening on ${HOST}, not loopback — other machines on this network can reach the bridge`,
+    `[monday] WARNING: listening on ${HOST}, not loopback — other machines on this network can reach the bridge`,
   )
 }
 console.log(
-  `[jarvis] speech ${elevenKey() ? 'via ElevenLabs (key from MCP config)' : 'using browser fallback voice'}`,
+  `[monday] speech ${elevenKey() ? 'via ElevenLabs (key from MCP config)' : 'using browser fallback voice'}`,
 )
-console.log(`[jarvis] model ${MODEL} · effort ${EFFORT}`)
+console.log(`[monday] model ${MODEL} · effort ${EFFORT}`)
 console.log(
-  `[jarvis] MCP servers from config: ${Object.keys(MCP_SERVERS).join(', ') || 'none'}` +
+  `[monday] open-source providers: ${configuredModels().join(', ') || 'none'}` +
+    ' — keys go in .env.local',
+)
+console.log(
+  `[monday] MCP servers from config: ${Object.keys(MCP_SERVERS).join(', ') || 'none'}` +
     (ACCOUNT_CONNECTORS ? ' · account connectors ON' : ' · account connectors off'),
 )
 console.log(
-  `[jarvis] writes ${ALLOW_WRITES ? 'ENABLED' : 'disabled'}` +
+  `[monday] writes ${ALLOW_WRITES ? 'ENABLED' : 'disabled'}` +
     (ALLOW_WRITES ? '' : ' — set JARVIS_ALLOW_WRITES=1 to permit shell/file/device actions'),
 )
 // Asynchronous, so it lands a beat after the rest of the banner. Worth printing
 // at all because an extension that is simply not running is indistinguishable
 // at the tool boundary from one that is broken, and this is the one place the
 // difference can be stated before anybody asks a question that depends on it.
-if (DISABLED.size) console.log(`[jarvis] disabled: ${[...DISABLED].join(', ')}`)
+if (DISABLED.size) console.log(`[monday] disabled: ${[...DISABLED].join(', ')}`)
 if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
   console.log(
     ok
-      ? `[jarvis] browser control ready${ALLOW_WRITES ? '' : ' (reading only — clicking and typing need JARVIS_ALLOW_WRITES=1)'}`
-      : '[jarvis] browser control unavailable — open Chrome with the Claude extension enabled',
+      ? `[monday] browser control ready${ALLOW_WRITES ? '' : ' (reading only — clicking and typing need JARVIS_ALLOW_WRITES=1)'}`
+      : '[monday] browser control unavailable — open Chrome with the Claude extension enabled',
   )
 })
 
 console.log(
-  '[jarvis] accepting local dev origins' +
+  '[monday] accepting local dev origins' +
     (EXTRA_ORIGINS.size ? ` plus ${[...EXTRA_ORIGINS].join(', ')}` : '') +
     (ALLOW_NO_ORIGIN ? ' and clients that send no origin' : ''),
 )
@@ -1127,7 +1190,7 @@ const RESULT_FAILURES = {
 }
 
 wss.on('connection', (socket) => {
-  console.log('[jarvis] client connected')
+  console.log('[monday] client connected')
 
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.
@@ -1318,6 +1381,14 @@ wss.on('connection', (socket) => {
           : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+        // Open-source models to delegate to. Always mounted: with no keys it
+        // answers list_models by saying which keys it is waiting for.
+        ...(DISABLED.has('models') ? {} : { monday_models: modelsServer() }),
+        // Installed applications, open windows, machine status. Gates its own
+        // acting tools on the write setting, as the browser server does.
+        ...(DISABLED.has('laptop') || !laptopAvailable()
+          ? {}
+          : { monday_laptop: laptopServer({ allowWrites: ALLOW_WRITES }) }),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
@@ -1386,7 +1457,7 @@ wss.on('connection', (socket) => {
       // stays so that anything the CLI does ask about is still decided here.
       canUseTool: async (toolName) => {
         const ok = decideTool(toolName)
-        console.log(`[jarvis] tool ${toolName} -> ${ok ? 'allow' : 'deny'}`)
+        console.log(`[monday] tool ${toolName} -> ${ok ? 'allow' : 'deny'}`)
         return ok
           ? { behavior: 'allow' }
           : {
@@ -1484,10 +1555,10 @@ wss.on('connection', (socket) => {
               // this id — sending an error would be a message nobody reads,
               // and logging one puts a failure in the log for a feature that
               // worked.
-              console.log('[jarvis] turn interrupted')
+              console.log('[monday] turn interrupted')
             } else {
               console.error(
-                `[jarvis] turn failed: ${msg.subtype}`,
+                `[monday] turn failed: ${msg.subtype}`,
                 msg.errors ?? '',
               )
               sendTurn({
@@ -1514,13 +1585,13 @@ wss.on('connection', (socket) => {
                 .filter((s) => s.status !== 'needs-auth' && s.status !== 'failed')
                 .map((s) => s.name)
               send({ type: 'ready', servers: usable })
-              console.log(`[jarvis] ${usable.length} MCP servers available`)
+              console.log(`[monday] ${usable.length} MCP servers available`)
             }
             break
         }
       }
     } catch (err) {
-      console.error('[jarvis] session error:', err)
+      console.error('[monday] session error:', err)
       send({ type: 'error', message: String(err?.message ?? err) })
       // The stream is finished either way — nothing will ever be read from it
       // again. Leaving the socket open would leave the client believing it has
@@ -1596,7 +1667,7 @@ wss.on('connection', (socket) => {
   })
 
   socket.on('close', () => {
-    console.log('[jarvis] client disconnected')
+    console.log('[monday] client disconnected')
     closed = true
     deliver?.(null)
     session.close?.()

@@ -54,7 +54,7 @@ export type Blade = {
 
 export type Turn = {
   id: string
-  role: 'user' | 'jarvis'
+  role: 'user' | 'monday'
   text: string
   /** Tool names invoked while producing this turn, for the HUD readout. */
   tools?: string[]
@@ -145,7 +145,7 @@ export type UiState = {
 
 export const UI_DEFAULTS: UiState = {
   accent: null, background: null, palette: {},
-  reactor: { color: null, scale: 1, intensity: 1, spin: 1, style: 'ring', visible: true },
+  reactor: { color: null, scale: 1, intensity: 1, spin: 1, style: 'sphere', visible: true },
   orbits: [],
   chrome: { systems: true, transcript: true, toolBadge: true, suggestions: true, brand: true },
   effect: null,
@@ -357,7 +357,7 @@ export const useStore = create<State>((set) => ({
     set((s) => {
       const turns = [...s.turns]
       const last = turns[turns.length - 1]
-      if (!last || last.role !== 'jarvis') return {}
+      if (!last || last.role !== 'monday') return {}
       turns[turns.length - 1] = { ...last, text: last.text + text }
       return { turns }
     }),
@@ -415,16 +415,21 @@ export const useStore = create<State>((set) => ({
     }),
 }))
 
-/** Colour identity per phase — shared by the 3D scene and the 2D HUD. */
+/** Colour identity per phase — shared by the 3D scene and the 2D HUD.
+ *
+ *  The whole palette sits inside the cool lavender band: a dim violet at
+ *  rest, pale lavender when speaking, and the three working phases pushed
+ *  progressively brighter so a glance at the orb says which one it is
+ *  without reading the status line. */
 export const phaseColor: Record<Phase, string> = {
-  offline: '#0d4a4a',
-  boot: '#17b3b3',
-  dormant: '#12908f',
-  waking: '#5cf2ef',
-  listening: '#19d8d2',
-  thinking: '#f0a93c',
-  tooling: '#a97bff',
-  speaking: '#3ef2a8',
+  offline: '#3a2d6a',
+  boot: '#b8a8ff',
+  dormant: '#8778c7',
+  waking: '#ece4ff',
+  listening: '#d6ccff',
+  thinking: '#e0d4ff',
+  tooling: '#ac92ff',
+  speaking: '#f0e8ff',
 }
 
 /**
@@ -442,17 +447,17 @@ export function accentFor(phase: Phase, ui: UiState): string {
 
 // Handy while dressing the scene for camera: in the dev server you can drive
 // the visuals from the console without talking, e.g.
-//   __jarvis.setPhase('tooling'); __jarvis.setLevel(0.8)
-//   __jarvis.applyUi({ accent: '#ff5a3c', reactor: { style: 'wire', spin: 3 } })
-//   __jarvis.addOrbit({ id: 'moon', src: '/vite.svg', radius: 0.6, speed: 8,
+//   __monday.setPhase('tooling'); __monday.setLevel(0.8)
+//   __monday.applyUi({ accent: '#ff5a3c', reactor: { style: 'wire', spin: 3 } })
+//   __monday.addOrbit({ id: 'moon', src: '/vite.svg', radius: 0.6, speed: 8,
 //                       size: 90, tilt: 25, opacity: 1, phase: 0 })
-//   __jarvis.fireEffect('glitch'); __jarvis.resetUi()
+//   __monday.fireEffect('glitch'); __monday.resetUi()
 if (import.meta.env.DEV) {
   // Not `useStore.getState()` directly: zustand replaces the state object on
   // every set, so a captured snapshot's *actions* keep working while every
-  // data field reads forever as it was at module load. `__jarvis.phase` said
+  // data field reads forever as it was at module load. `__monday.phase` said
   // 'offline' no matter what was on screen.
-  ;(window as unknown as Record<string, unknown>).__jarvis = new Proxy(
+  ;(window as unknown as Record<string, unknown>).__monday = new Proxy(
     {} as Record<string, unknown>,
     {
       get: (_t, key) => (useStore.getState() as Record<string | symbol, unknown>)[key],

@@ -153,6 +153,15 @@ export function decideTool(name, allowWrites = false) {
     // indicator the user can see for as long as it is live.
     if (server === 'jarvis_eyes') return true
 
+    // Open-source models. Asking one a question changes nothing on this
+    // machine, and `ask_model` begins with no read verb, so it is named here
+    // rather than left to fall to the write branch.
+    if (server === 'monday_models') return true
+
+    // The laptop server gates itself at construction, like the browser: its
+    // open and close tools are only built when allowWrites is set.
+    if (server === 'monday_laptop') return true
+
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
       return allowWrites
