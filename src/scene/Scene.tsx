@@ -14,7 +14,7 @@ import { Particles } from './Particles'
 import { Orbits } from './Orbits'
 import { useStore, phaseColor, accentFor, type Phase } from '../store'
 
-/** Rings spin harder while JARVIS is working — reads as effort. */
+/** Rings spin harder while MONDAY is working — reads as effort. */
 const spinFor: Record<Phase, number> = {
   offline: 0.08, // barely turning — the machine is off
   boot: 3.2,
@@ -89,7 +89,7 @@ export type Drive = {
 /**
  * A colour target that only re-parses when the string actually changes.
  *
- * The colours in the ui slice are arbitrary CSS written by JARVIS, and
+ * The colours in the ui slice are arbitrary CSS written by MONDAY, and
  * THREE.Color.set logs a warning for anything it cannot parse. Setting one
  * unconditionally per frame turns a single typo into sixty console lines a
  * second, which drowns everything else out during a demo.
@@ -219,13 +219,13 @@ export function Scene() {
       <EffectComposer multisampling={0}>
         {/* Bloom is what turns additive lines into "hologram". */}
         <Bloom
-          intensity={1.15}
+          intensity={1.28}
           // A higher threshold keeps the mid-tones intact so the orb doesn't
           // flatten into a solid white disc.
-          luminanceThreshold={0.22}
-          luminanceSmoothing={0.85}
+          luminanceThreshold={0.2}
+          luminanceSmoothing={0.82}
           mipmapBlur
-          radius={0.72}
+          radius={0.78}
         />
         <ChromaticAberration
           offset={new THREE.Vector2(0.0009, 0.0012)}

@@ -6,16 +6,17 @@ import { BladeSweep, Blades } from './Blades'
 import { Effects } from './Effects'
 import { Pointer } from './Pointer'
 import { GestureGuide } from './GestureGuide'
+import { Instruments } from './Instruments'
 
 const statusText: Record<Phase, string> = {
-  offline: 'OFFLINE',
-  boot: 'INITIALISING',
-  dormant: 'STANDBY — SAY “HEY JARVIS”',
-  waking: 'ONLINE',
-  listening: 'LISTENING',
-  thinking: 'PROCESSING',
-  tooling: 'ACCESSING SYSTEMS',
-  speaking: 'RESPONDING',
+  offline: 'Offline',
+  boot: 'Initialising',
+  dormant: 'Standby',
+  waking: 'Online',
+  listening: 'Listening',
+  thinking: 'Processing',
+  tooling: 'Running tools',
+  speaking: 'Speaking',
 }
 
 function Corner({ at }: { at: 'tl' | 'tr' | 'bl' | 'br' }) {
@@ -57,7 +58,7 @@ function scramble(s: string, seed: number) {
 }
 
 /**
- * JARVIS's lines, arriving the way a computer would produce them.
+ * MONDAY's lines, arriving the way a computer would produce them.
  *
  * The hard part is not the effect, it is that the text underneath is *live*.
  * The store appends a token at a time, so this component re-renders dozens of
@@ -160,7 +161,7 @@ export function Hud() {
   const looking = useStore((s) => s.looking)
   const ui = useStore((s) => s.ui)
 
-  // accentFor folds JARVIS's overrides in over the phase colour, so one
+  // accentFor folds MONDAY's overrides in over the phase colour, so one
   // variable on the root carries a theme change into every .hud-* rule without
   // a single component knowing a theme exists.
   const colour = accentFor(phase, ui)
@@ -181,6 +182,7 @@ export function Hud() {
           `z-index: auto`, so paint order is document order and the sweep stays
           behind the transcript and the panels without a z-index war. */}
       <BladeSweep />
+      <Instruments />
 
       <Corner at="tl" />
       <Corner at="tr" />
@@ -190,27 +192,28 @@ export function Hud() {
       <header className="hud-top">
         {ui.chrome.brand && (
           <div className="brand">
-            <span className="brand-mark">J.A.R.V.I.S.</span>
-            <span className="brand-sub">Just A Rather Very Intelligent System</span>
+            <span className="brand-mark">M.O.N.D.A.Y.</span>
+            <span className="brand-sub">Voice assistant</span>
           </div>
         )}
 
-        <div className="status">
-          <span className="dot" />
+        <div className="status" role="status" aria-live="polite">
+          <span className="dot" aria-hidden />
           <span className="status-text">
-            {/* bootNote is the voice-model download readout. It is only ever
-                the right thing to show during boot — as a general fallback a
-                note that never got cleared (a stuck 'voice 97%') sits over
-                LISTENING and PROCESSING for the rest of the session. */}
             {phase === 'boot' && bootNote ? bootNote : statusText[phase]}
           </span>
+          {connected.length > 0 && (
+            <span className="status-meta">
+              {connected.length} link{connected.length === 1 ? '' : 's'}
+            </span>
+          )}
         </div>
       </header>
 
       {/* Left rail: which integrations are live */}
       {ui.chrome.systems && (
-        <aside className="rail rail-left">
-          <div className="rail-title">SYSTEMS</div>
+        <aside className="rail rail-left rail-files" aria-label="Connected services">
+          <div className="rail-title">Systems</div>
           {connected.length === 0 && <div className="rail-item dim">none linked</div>}
           {connected.map((c) => (
             <div key={c} className="rail-item">
@@ -260,44 +263,6 @@ export function Hud() {
         )}
       </AnimatePresence>
 
-      {/* Conversation log — last few turns, fading upward */}
-      {ui.chrome.transcript && (
-        <div className="log">
-          <AnimatePresence initial={false}>
-            {turns.slice(-4).map((t) => (
-              <motion.div
-                key={t.id}
-                className={`log-line log-${t.role}`}
-                initial={{ opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-              >
-                <span className="log-who">{t.role === 'user' ? 'YOU' : 'JARVIS'}</span>
-                {/* Only his half decodes. What the user said was never
-                    transmitted from anywhere — dressing it up as machine
-                    output would be a lie about where the words came from. */}
-                <span className="log-text">
-                  {t.role === 'jarvis' ? <DecodeText text={t.text} /> : t.text}
-                </span>
-              </motion.div>
-            ))}
-          </AnimatePresence>
-        </div>
-      )}
-
-      <AnimatePresence>
-        {caption && (
-          <motion.div
-            className="caption"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-          >
-            {caption}
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* The one surface. Panels used to sit alongside this as a second place
           for things to appear, which meant two places to look and a decision
@@ -306,21 +271,14 @@ export function Hud() {
           system it documents stays findable. */}
       <Blades />
 
-      {ui.chrome.suggestions && <Suggestions />}
-
-      {error && <div className="error">{error}</div>}
-
-      <footer className="hud-bottom">
-        <span className="hint">
-          say <b>“hey jarvis”</b> · <kbd>Space</kbd> to talk · <kbd>G</kbd> hands
-          {voice && (
-            <>
-              {' · '}
-              <kbd>V</kbd> voice: {voice.replace(/\(.*?\)/g, '').trim()}
-            </>
-          )}
-        </span>
-      </footer>
+      <HudDock
+        showTranscript={ui.chrome.transcript}
+        showSuggestions={ui.chrome.suggestions}
+        turns={turns}
+        caption={caption}
+        error={error}
+        voice={voice}
+      />
 
       {/* Last, so a flash or a tear reads as being on the glass rather than
           underneath the chrome. It is pointer-events: none and unmounts the
@@ -336,6 +294,89 @@ export function Hud() {
         </div>
       )}
       <GestureGuide live={gestures} />
+    </div>
+  )
+}
+
+type HudDockProps = {
+  showTranscript: boolean
+  showSuggestions: boolean
+  turns: { id: string; role: 'user' | 'monday'; text: string }[]
+  caption: string
+  error: string | null
+  voice: string | null
+}
+
+function HudDock({
+  showTranscript,
+  showSuggestions,
+  turns,
+  caption,
+  error,
+  voice,
+}: HudDockProps) {
+  return (
+    <div className="hud-dock" aria-label="Conversation">
+      {showTranscript && turns.length > 0 && (
+        <div className="log">
+          <AnimatePresence initial={false}>
+            {turns.slice(-4).map((t) => (
+              <motion.div
+                key={t.id}
+                className={`log-line log-${t.role}`}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <span className="log-who">{t.role === 'user' ? 'You' : 'Monday'}</span>
+                <span className="log-text">
+                  {t.role === 'monday' ? <DecodeText text={t.text} /> : t.text}
+                </span>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+      )}
+
+      <AnimatePresence>
+        {caption && (
+          <motion.p
+            className="caption"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            {caption}
+          </motion.p>
+        )}
+      </AnimatePresence>
+
+      {showSuggestions && <Suggestions />}
+
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+
+      <footer className="hud-bottom">
+        <span className="hint">
+          <span className="hint-primary">
+            Say <strong>“hey monday”</strong> · <kbd>Space</kbd> talk
+          </span>
+          <span className="hint-secondary">
+            <kbd>G</kbd> hands
+            {voice && (
+              <>
+                {' · '}
+                <kbd>V</kbd> {voice.replace(/\(.*?\)/g, '').trim()}
+              </>
+            )}
+          </span>
+        </span>
+      </footer>
     </div>
   )
 }

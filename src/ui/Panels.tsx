@@ -6,7 +6,7 @@ import { sanitisePanelHtml } from './sanitise'
 /**
  * Heads-up display panels.
  *
- * The markup inside each panel is written by JARVIS, not by this file — he
+ * The markup inside each panel is written by MONDAY, not by this file — he
  * composes the layout for whatever he's showing and picks how it arrives. What
  * lives here is the frame, the safety boundary, and the motion vocabulary.
  */
@@ -121,7 +121,7 @@ const Card = memo(function Card({ panel }: { panel: Panel }) {
   // In an effect, so it is one line in the console per bad panel rather than
   // one per frame for as long as the panel is up.
   useEffect(() => {
-    if (empty) console.warn('[jarvis] empty panel body', panel.title, panel.html)
+    if (empty) console.warn('[monday] empty panel body', panel.title, panel.html)
   }, [panel, empty])
 
   // After the markup lands, and again only when the markup changes. As a

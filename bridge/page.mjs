@@ -5,7 +5,7 @@ import { fetchText, peek, proxyError } from './net.mjs'
  * Showing a web page on the display.
  *
  * The problem this solves is specific and, until now, unsolvable from the
- * browser side. JARVIS finds an article and wants to put it on screen. Three
+ * browser side. MONDAY finds an article and wants to put it on screen. Three
  * separate mechanisms stop him:
  *
  *   1. `X-Frame-Options: DENY` / `frame-ancestors` — most publishers refuse to
@@ -53,7 +53,7 @@ import { fetchText, peek, proxyError } from './net.mjs'
 const SCROLL_SHIM = `
 addEventListener('message', function (e) {
   var d = e.data
-  if (!d || d.jarvis !== 'scroll') return
+  if (!d || d.monday !== 'scroll') return
   if (d.to === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return }
   if (d.to === 'bottom') { window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); return }
   window.scrollBy({ top: d.dy || 0, behavior: d.smooth ? 'smooth' : 'auto' })
@@ -62,7 +62,7 @@ addEventListener('message', function (e) {
 // document that has rendered but not yet run anything. Without this the first
 // scroll of every article is silently dropped, which reads as scrolling being
 // broken rather than early.
-try { parent.postMessage({ jarvis: 'ready' }, '*') } catch (e) {}
+try { parent.postMessage({ monday: 'ready' }, '*') } catch (e) {}
 `
 
 const MAX_PAGE_BYTES = 8 * 1024 * 1024
@@ -374,8 +374,8 @@ function toLive(html, pageUrl) {
   out = out.replace(/<base\b[^>]*>/gi, '')
   const injected =
     `<base href="${escape(pageUrl)}">` +
-    '<style>html{background:#06101a;color-scheme:dark}' +
-    '::-webkit-scrollbar{width:9px}::-webkit-scrollbar-thumb{background:#19c4c455;border-radius:9px}</style>'
+    '<style>html{background:transparent;color-scheme:dark}' +
+    '::-webkit-scrollbar{width:9px}::-webkit-scrollbar-thumb{background:#e8873a55;border-radius:9px}</style>'
   if (/<head\b[^>]*>/i.test(out)) {
     out = out.replace(/<head\b[^>]*>/i, (h) => `${h}${injected}`)
   } else {

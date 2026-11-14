@@ -6,7 +6,7 @@ import type { Drive } from './Scene'
 /**
  * The reactor.
  *
- * Modelled on the JARVIS: A Second Screen Experience interface rather than on
+ * Modelled on the MONDAY: A Second Screen Experience interface rather than on
  * the suit HUD, because that is the thing this app actually is — an assistant
  * you talk to, sitting idle and listening, not a targeting display. That
  * interface is one big COMPLETE ring: a soft teal torus with a dusty, eroded
@@ -223,10 +223,10 @@ export function Core({ drive }: { drive: Drive }) {
 
   const uniforms = useMemo(
     () => ({
-      uColor: { value: new THREE.Color('#19c4c4') },
+      uColor: { value: new THREE.Color('#e86a1a') },
       // Not white — a tinted highlight keeps the hue readable once bloom
       // stacks on top, instead of washing the ring out to a grey band.
-      uHot: { value: new THREE.Color('#c9fdff') },
+      uHot: { value: new THREE.Color('#fff0c8') },
       uLevel: { value: 0 },
       uPhase: { value: 0 },
       uOpen: { value: 0 },

@@ -5,7 +5,7 @@ import type { Drive } from './Scene'
 
 /**
  * A shell of points around the core. Each one drifts on its own orbit and gets
- * pushed outward by loudness, so the whole cloud expands when JARVIS speaks.
+ * pushed outward by loudness, so the whole cloud expands when MONDAY speaks.
  */
 
 const COUNT = 4000
@@ -97,7 +97,7 @@ export function Particles({ drive }: { drive: Drive }) {
       uTime: { value: 0 },
       uLevel: { value: 0 },
       uSize: { value: 3.4 },
-      uColor: { value: new THREE.Color('#00e5ff') },
+      uColor: { value: new THREE.Color('#ff9a3c') },
       uIntensity: { value: 1 },
     }),
     [],

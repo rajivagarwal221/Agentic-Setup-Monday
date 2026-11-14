@@ -4,7 +4,7 @@ import { useStore } from '../store'
  * The start gate.
  *
  * Browsers refuse to play audio or start speech synthesis until the user has
- * interacted with the page, so something has to be clicked before JARVIS can
+ * interacted with the page, so something has to be clicked before MONDAY can
  * make a sound. Rather than hide that behind a permissions banner, it's the
  * cold open: a dead interface waiting to be switched on.
  *
@@ -38,7 +38,12 @@ export function Ignition({ onStart }: { onStart: () => void }) {
   if (phase !== 'offline') return null
 
   return (
-    <button className="ignition" onClick={onStart}>
+    <button
+      type="button"
+      className="ignition"
+      onClick={onStart}
+      aria-label="Power up MONDAY"
+    >
       {/*
         Spun by CSS rather than framer. As a motion element with
         `repeat: Infinity` it was one of the things keeping the exit from ever
