@@ -4,6 +4,8 @@ import { Hud } from './ui/Hud'
 import { Boot } from './ui/Boot'
 import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
+import { Outputs } from './ui/Outputs'
+import { useOutputs, saveReply } from './lib/outputs'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
@@ -27,6 +29,7 @@ import {
   watchConnection,
   connectedLabels,
   usingBridge,
+  whoAnswered,
   type Msg,
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
@@ -184,6 +187,10 @@ export default function App() {
       })
 
       if (stale()) return
+
+      // Saved the moment the answer is complete, before it has finished being
+      // spoken — talking over the last sentence must not lose the reply.
+      saveReply({ prompt: said, text, ...whoAnswered() })
 
       // The bridge keeps conversation state in its own session, so history is
       // only threaded through on the direct path.
@@ -580,6 +587,10 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      // The Outputs page owns the keyboard while it is open (Esc closes it).
+      // Without this, Esc behind it would also stand Monday down and a stray
+      // V would switch his voice while you were reading.
+      if (useOutputs.getState().open) return
 
       // V auditions the next British voice installed on this machine. Which
       // ones exist varies per Mac, so hearing them beats trusting a ranking.
@@ -699,9 +710,18 @@ export default function App() {
   return (
     <>
       <Scene />
-      <Hud />
+      <Hud
+        onSend={(text) => {
+          const phase = store.getState().phase
+          if (phase === 'offline' || phase === 'boot') return
+          store.getState().setError(null)
+          silence()
+          void respond(text)
+        }}
+      />
       <Boot />
       <Diagnostics />
+      <Outputs />
       <Ignition onStart={() => void powerOn()} />
     </>
   )

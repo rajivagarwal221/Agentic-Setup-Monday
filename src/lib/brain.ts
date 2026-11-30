@@ -1,4 +1,4 @@
-import { BACKEND } from '../config'
+import { BACKEND, MODEL } from '../config'
 import * as direct from './anthropic'
 import * as bridge from './bridge'
 import type { AskHandlers, Msg } from './anthropic'
@@ -128,4 +128,18 @@ export function watchConnection(
 /** Labels for the HUD's SYSTEMS rail. */
 export function connectedLabels(): string[] {
   return usingBridge ? bridge.bridgeServers() : direct.connectedLabels()
+}
+
+/**
+ * Which lane answered and on which model, for the Outputs page.
+ *
+ * The bridge runs Claude through the Agent SDK on your Claude login, so its
+ * lane is the CLI; the direct path is the Messages API from the browser. The
+ * bridge's model is whatever it said on connect (JARVIS_MODEL); before that
+ * first frame arrives it is simply unknown, which is better than a guess.
+ */
+export function whoAnswered(): { lane: string; model: string } {
+  return usingBridge
+    ? { lane: 'claude-cli', model: bridge.bridgeModel() || 'claude' }
+    : { lane: 'claude-api', model: MODEL }
 }

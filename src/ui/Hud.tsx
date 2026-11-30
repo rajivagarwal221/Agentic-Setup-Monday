@@ -9,6 +9,8 @@ import { GestureGuide } from './GestureGuide'
 import { TerminalLog } from './TerminalLog'
 import { FrequencyBar } from './FrequencyBar'
 import { Readouts } from './Readouts'
+import { Composer } from './Composer'
+import { OutputsButton } from './Outputs'
 
 /**
  * The frame — modelled on video 2:
@@ -37,7 +39,7 @@ const statusText: Record<Phase, string> = {
 
 /* ------------------------------------------------------------------ frame */
 
-export function Hud() {
+export function Hud({ onSend }: { onSend: (text: string) => void }) {
   const phase = useStore((s) => s.phase)
   const caption = useStore((s) => s.caption)
   const activeTool = useStore((s) => s.activeTool)
@@ -69,6 +71,7 @@ export function Hud() {
             {phase === 'boot' && bootNote ? bootNote : statusText[phase]}
           </span>
         </span>
+        <OutputsButton />
       </header>
 
       {/* Left column — dense scrolling terminal log, video-2 style. */}
@@ -118,6 +121,8 @@ export function Hud() {
       {ui.chrome.suggestions && <Suggestions />}
 
       {error && <div className="v2-error">{error}</div>}
+
+      <Composer onSend={onSend} />
 
       <footer className="v2-foot">
         <span className="v2-hint">

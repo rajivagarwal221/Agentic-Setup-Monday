@@ -240,8 +240,12 @@ type State = {
   expandedBlade: string | null
   /** JARVIS's control over his own appearance. UI_DEFAULTS == the stock look. */
   ui: UiState
+  /** What is typed in the chat box. In the store so the Outputs page can drop
+   *  a saved reply into it as context ("Use in chat"). */
+  draft: string
 
   setVoice: (v: string) => void
+  setDraft: (d: string) => void
   setGestures: (on: boolean) => void
   setLooking: (why: string | null) => void
   setBootNote: (n: string) => void
@@ -287,8 +291,10 @@ export const useStore = create<State>((set) => ({
   expandedBlade: null,
   bootNote: '',
   ui: defaultUi(),
+  draft: '',
 
   setVoice: (voice) => set({ voice }),
+  setDraft: (draft) => set({ draft }),
   setGestures: (gestures) => set({ gestures }),
   setLooking: (looking) => set({ looking }),
   setBootNote: (bootNote) => set({ bootNote }),

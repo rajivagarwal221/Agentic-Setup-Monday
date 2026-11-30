@@ -35,6 +35,7 @@ type Frame = {
   seconds?: number
   when?: string
   servers?: Array<string | { name?: string }>
+  model?: string
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -46,6 +47,11 @@ let connecting: Promise<WebSocket> | null = null
 /** Server names reported by the bridge, for the HUD readout. */
 let servers: string[] = []
 export const bridgeServers = () => servers
+
+/** The model the bridge runs (JARVIS_MODEL), as it reported on connect. Empty
+ *  until the first `ready` frame, or against an older bridge that omits it. */
+let model = ''
+export const bridgeModel = () => model
 
 /** The list arrives twice — once from config, once with live status — so the
  *  HUD subscribes rather than reading it a single time at boot. */
@@ -175,6 +181,7 @@ function dispatch(ws: WebSocket) {
       servers = (msg.servers ?? [])
         .map((s) => (typeof s === 'string' ? s : (s.name ?? '')))
         .filter(Boolean)
+      if (typeof msg.model === 'string') model = msg.model
       onServers?.(servers)
       firstReady.resolve()
     } else if (msg.type === 'panel' && msg.panel) {
