@@ -148,11 +148,12 @@ Write the prompt complete and polished: the app sees nothing else.`,
     inputSchema: {
       app: z.enum(['chatgpt', 'gemini', 'claude_web', 'canva']),
       prompt: z.string().min(1),
+      image: z.boolean().optional().describe('true for an image job: the downloaded image becomes its result, with versions.'),
     },
   },
-  async ({ app, prompt }) => {
+  async ({ app, prompt, image }) => {
     try {
-      const h = await call('/jobs/handoff', { app, prompt })
+      const h = await call('/jobs/handoff', { app, prompt, image })
       return ok(`Opened ${h.label} with the prompt copied (handoff #${h.id}). Waiting for the user to finish it there.`)
     } catch (err) {
       return fail(err)

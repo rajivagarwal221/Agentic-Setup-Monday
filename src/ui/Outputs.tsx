@@ -12,7 +12,7 @@ import {
   type OutputType,
 } from '../lib/outputs'
 import { useHandoffs, waitingHandoffs } from '../lib/handoffs'
-import { HandoffForm, HandoffList } from './Handoffs'
+import { HandoffForm, HandoffList, ImageForm } from './Handoffs'
 import { Markdown } from './Markdown'
 
 /**
@@ -252,6 +252,7 @@ function Page() {
   const { setOpen, setFilter, setQuery, clear } = useOutputs.getState()
   const [confirming, setConfirming] = useState(false)
   const [handing, setHanding] = useState(false)
+  const [imaging, setImaging] = useState(false)
   const handoffs = useHandoffs((s) => s.handoffs)
   const waitingCount = waitingHandoffs(handoffs).length
   const hasHandoffs = Object.keys(handoffs).length > 0
@@ -336,6 +337,9 @@ function Page() {
         </div>
 
         <div className="out-head-acts">
+          <button type="button" className="bl-btn" onClick={() => setImaging(!imaging)} aria-expanded={imaging}>
+            New image
+          </button>
           <button type="button" className="bl-btn" onClick={() => setHanding(!handing)} aria-expanded={handing}>
             Hand off
           </button>
@@ -382,6 +386,7 @@ function Page() {
       </header>
 
       <main className="out-main">
+        {imaging && <ImageForm onClose={() => setImaging(false)} />}
         {handing && <HandoffForm onClose={() => setHanding(false)} />}
         {filter === 'waiting' ? (
           <HandoffList />

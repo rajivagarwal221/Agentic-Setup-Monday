@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, watch } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, extname, join, parse } from 'node:path'
-import { saveHandoff, recentHandoffs } from './state.mjs'
+import { saveHandoff, recentHandoffs, deleteHandoff } from './state.mjs'
 import { OUTPUTS_DIR } from './tools.mjs'
 
 /**
@@ -21,6 +21,10 @@ import { OUTPUTS_DIR } from './tools.mjs'
  *     inside the watcher process, so anything else you copy (a password, a
  *     message) never leaves it and is never logged.
  * Both stop when nothing is waiting, and the clipboard one can be paused.
+ *
+ * Image jobs (phase 7) are handoffs with kind 'image': the downloaded image,
+ * any pasted or dropped one, and a version finished in Canva all land on the
+ * same job, newest last. "Create in both" makes two jobs sharing a group id.
  *
  * Every app opens the same way: copy, then open. The ?q= prefill links in the
  * brief could not be verified here, and ChatGPT's is reported to send the
@@ -127,7 +131,7 @@ export function createHandoffs({
   }
 
   /** Copies the prompt, opens the app, and waits for you. */
-  async function create({ app, prompt, from = 'you' }) {
+  async function create({ app, prompt, from = 'you', kind = 'general', group = null }) {
     const target = TARGETS[app]
     if (!target) throw new Error(`unknown app "${app}". Apps: ${Object.keys(TARGETS).join(', ')}`)
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('the prompt is empty')
@@ -142,6 +146,10 @@ export function createHandoffs({
       chat_link_kind: null,
       files: [],
       result: null,
+      kind: kind === 'image' ? 'image' : 'general',
+      group,
+      finishing: null,
+      canva_url: null,
       created: Date.now(),
       updated: Date.now(),
     }
@@ -207,45 +215,134 @@ export function createHandoffs({
     return view(h)
   }
 
-  /** A file that appeared in Downloads: copied to outputs, shown, linked. */
-  function importFile(path) {
-    const h = waiting()[0]
-    if (!h) return null
-    const name = basename(path)
-    const st = statSync(path)
-    if (!st.isFile() || st.size === 0) return null
-    if (st.size > MAX_IMPORT_BYTES) {
-      toast(`${name} is too large to bring into Outputs (${Math.round(st.size / 1e6)} MB).`)
-      return null
-    }
+  /** Where a new file goes: the newest waiting job that takes this kind of file. */
+  const targetFor = (mime) => {
+    const fits = waiting().filter((h) => h.kind !== 'image' || mime.startsWith('image/'))
+    // A job you just sent to Canva is the one expecting this download.
+    return fits.find((h) => h.finishing) ?? fits[0]
+  }
+
+  /**
+   * Keeps a file with a job: copied into data/outputs/<date>/, put on the
+   * Outputs page, recorded as a version with where it came from.
+   */
+  function keep(h, name, write, source) {
     const day = new Date().toISOString().slice(0, 10)
     const dir = join(OUTPUTS_DIR, day)
     mkdirSync(dir, { recursive: true })
-    let dest = join(dir, name)
-    for (let n = 2; existsSync(dest); n++) dest = join(dir, `${parse(name).name}-${n}${parse(name).ext}`)
-    copyFileSync(path, dest)
-    const mime = mimeOf(name)
+    // Characters Windows forbids in file names, and control characters, become _.
+    const safe = [...basename(name)].map((c) => (c.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(c) ? '_' : c)).join('') || 'file'
+    let dest = join(dir, safe)
+    for (let n = 2; existsSync(dest); n++) dest = join(dir, `${parse(safe).name}-${n}${parse(safe).ext}`)
+    write(dest)
+    const mime = mimeOf(safe)
     const buf = readFileSync(dest)
     const isImage = mime.startsWith('image/')
     const isText = TEXTUAL.has(mime)
     broadcast({
       type: 'output_file',
       file: {
-        name,
+        name: safe,
         mime,
         type: isImage ? 'image' : isText ? 'text' : 'file',
         content: isText ? buf.toString('utf8') : `data:${mime};base64,${buf.toString('base64')}`,
         prompt: h.prompt,
-        lane: h.app,
-        model: h.label,
+        lane: source,
+        model: TARGETS[source]?.label ?? source,
         path: dest,
       },
     })
-    h.files.push({ name, path: dest, mime, created: Date.now() })
+    h.files.push({ name: safe, path: dest, mime, source, created: Date.now() })
     h.status = 'done'
+    h.finishing = null
     changed(h)
-    toast(`${name} added to Outputs, linked to your ${h.label} handoff.`)
     return dest
+  }
+
+  /** A file that appeared in Downloads: copied to outputs, shown, linked. */
+  function importFile(path) {
+    const name = basename(path)
+    const h = targetFor(mimeOf(name))
+    if (!h) return null
+    const st = statSync(path)
+    if (!st.isFile() || st.size === 0) return null
+    if (st.size > MAX_IMPORT_BYTES) {
+      toast(`${name} is too large to bring into Outputs (${Math.round(st.size / 1e6)} MB).`)
+      return null
+    }
+    const source = h.finishing ?? h.app
+    const dest = keep(h, name, (to) => copyFileSync(path, to), source)
+    toast(
+      h.kind === 'image' && !h.chat_url
+        ? `${name} added to your ${h.label} image job. Add the chat link? Copy it in ${h.label}.`
+        : `${name} added to Outputs, linked to your ${TARGETS[source]?.label ?? source} handoff.`,
+    )
+    return dest
+  }
+
+  /** An image pasted or dropped onto a job card, as a data: URL. */
+  function attachData(id, name, dataUrl) {
+    const h = get(id)
+    const m = /^data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl ?? ''))
+    if (!m) throw new Error('that is not a file Monday can read')
+    const buf = Buffer.from(m[2], 'base64')
+    if (buf.length > MAX_IMPORT_BYTES) throw new Error('that file is too large')
+    const ext = extname(String(name ?? '')) || `.${m[1].split('/')[1]?.replace('jpeg', 'jpg') ?? 'bin'}`
+    const base = parse(String(name || 'pasted')).name || 'pasted'
+    if (h.kind === 'image' && !mimeOf(base + ext).startsWith('image/')) throw new Error('an image job only takes images')
+    keep(h, base + ext, (to) => writeFileSync(to, buf), 'paste')
+    return view(h)
+  }
+
+  /** Moves a version to another job, when the watcher guessed wrong. */
+  function moveFile(fromId, index, toId) {
+    const from = get(fromId)
+    const to = get(toId)
+    const [file] = from.files.splice(Number(index), 1)
+    if (!file) throw new Error('no such file on that job')
+    to.files.push(file)
+    to.status = 'done'
+    if (from.files.length === 0 && from.status === 'done') from.status = 'waiting'
+    changed(from)
+    changed(to)
+    return view(to)
+  }
+
+  /** Opens Canva for finishing touches; the next download becomes a Canva version of this job. */
+  async function finishInCanva(id) {
+    const h = get(id)
+    await copier(h.prompt).catch(() => {})
+    h.finishing = 'canva'
+    h.status = 'waiting'
+    opener(h.canva_url ?? TARGETS.canva.url)
+    changed(h)
+    toast('Canva opened. Download the finished design and it joins this job as a new version.')
+    return view(h)
+  }
+
+  /** The same prompt again, as a new job in the same app. */
+  const rerun = (id) => {
+    const h = get(id)
+    return create({ app: h.app, prompt: h.prompt, from: h.from, kind: h.kind })
+  }
+
+  /** Forgets a job. Its files stay in data/outputs and on the Outputs page. */
+  function remove(id) {
+    get(id)
+    handoffs.delete(id)
+    deleteHandoff(id)
+    broadcast({ type: 'handoff_removed', id })
+    syncWatchers()
+    return true
+  }
+
+  /** Serves a job's file to the HUD, only from inside the outputs folder. */
+  function filePath(id, index) {
+    const f = get(id).files[Number(index)]
+    if (!f) throw new Error('no such file')
+    const rel = f.path.startsWith(OUTPUTS_DIR) ? f.path : null
+    if (!rel || !existsSync(f.path)) throw new Error('that file is no longer there')
+    return { path: f.path, mime: f.mime, name: f.name }
   }
 
   /* ------------------------------------------------------------ watchers */
@@ -322,12 +419,21 @@ while ($true) {
         buf = buf.slice(nl + 1)
         const found = classifyLink(line)
         if (!found) continue
+        // A Canva design link belongs to a job being finished in Canva.
+        const finishing = found.app === 'canva' ? waiting().find((x) => x.finishing === 'canva') : null
+        if (finishing) {
+          if (finishing.canva_url === found.url) continue
+          finishing.canva_url = found.url
+          changed(finishing)
+          toast(`Linked your Canva design to job #${finishing.id}.`)
+          continue
+        }
         const h = waiting().find((x) => x.app === found.app)
         if (!h || h.chat_url === found.url) continue
         h.chat_url = found.url
         h.chat_link_kind = found.kind
         changed(h)
-        toast(`Linked your ${h.label} chat to handoff #${h.id}.`)
+        toast(`Linked your ${h.label} chat to ${h.kind === 'image' ? 'image job' : 'handoff'} #${h.id}.`)
       }
     })
     clip.on('error', () => {
@@ -368,5 +474,22 @@ while ($true) {
   const list = () => [...handoffs.values()].sort((a, b) => b.updated - a.updated).slice(0, 30).map(view)
   const state = () => ({ clipboardPaused: clipPaused, watchingDownloads: Boolean(dl), watchingClipboard: Boolean(clip) })
 
-  return { create, link, result, setStatus, reopen, importFile, pauseClipboard, list, state, get: (id) => view(get(id)) }
+  return {
+    create,
+    link,
+    result,
+    setStatus,
+    reopen,
+    importFile,
+    attachData,
+    moveFile,
+    finishInCanva,
+    rerun,
+    remove,
+    filePath,
+    pauseClipboard,
+    list,
+    state,
+    get: (id) => view(get(id)),
+  }
 }

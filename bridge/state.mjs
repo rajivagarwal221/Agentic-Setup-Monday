@@ -200,6 +200,14 @@ export function saveHandoff(h) {
   }
 }
 
+export function deleteHandoff(id) {
+  try {
+    db?.prepare('DELETE FROM handoffs WHERE id = ?').run(id)
+  } catch {
+    /* best effort */
+  }
+}
+
 export function recentHandoffs(limit = 30) {
   if (!db) return []
   return db

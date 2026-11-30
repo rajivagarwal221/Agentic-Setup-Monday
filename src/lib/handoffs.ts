@@ -14,8 +14,16 @@ export type Handoff = {
   status: 'waiting' | 'done' | 'cancelled'
   chat_url: string | null
   chat_link_kind: 'private' | 'share' | null
-  files: { name: string; path: string; mime: string; created: number }[]
+  /** Every file that came back, oldest first; for an image job these are its versions. */
+  files: { name: string; path: string; mime: string; source?: string; created: number }[]
   result: string | null
+  /** 'image' for a phase 7 image job. */
+  kind?: 'image' | 'general'
+  /** Shared by the two jobs of "Create in both". */
+  group?: string | null
+  /** 'canva' while the image is being finished in Canva. */
+  finishing?: string | null
+  canva_url?: string | null
   note?: string
   created: number
   updated: number
@@ -34,6 +42,7 @@ type State = {
   handoffs: Record<string, Handoff>
   watch: Watch
   upsert: (h: Handoff) => void
+  remove: (id: string) => void
   replaceAll: (list: Handoff[], watch?: Watch) => void
   setWatch: (w: Partial<Watch>) => void
 }
@@ -42,6 +51,11 @@ export const useHandoffs = create<State>((set, get) => ({
   handoffs: {},
   watch: { clipboardPaused: false },
   upsert: (h) => set({ handoffs: { ...get().handoffs, [h.id]: h } }),
+  remove: (id) => {
+    const next = { ...get().handoffs }
+    delete next[id]
+    set({ handoffs: next })
+  },
   replaceAll: (list, watch) =>
     set({ handoffs: Object.fromEntries(list.map((h) => [h.id, h])), ...(watch ? { watch } : {}) }),
   setWatch: (w) => set({ watch: { ...get().watch, ...w } }),

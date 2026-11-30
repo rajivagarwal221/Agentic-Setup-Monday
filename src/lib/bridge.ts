@@ -51,6 +51,10 @@ type Frame = {
   watch?: { clipboardPaused: boolean }
   clipboardPaused?: boolean
   file?: { name: string; mime: string; type: OutputType; content: string; prompt: string; lane: string; model: string }
+  requestId?: string
+  prompt?: string
+  lane?: string
+  error?: string
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -224,6 +228,15 @@ function dispatch(ws: WebSocket) {
       usePlans.getState().replaceAll(msg.plans)
     } else if (msg.type === 'handoff' && msg.handoff) {
       useHandoffs.getState().upsert(msg.handoff)
+    } else if (msg.type === 'handoff_removed' && msg.id) {
+      useHandoffs.getState().remove(msg.id)
+    } else if (msg.type === 'image_prompt') {
+      const waiter = imagePromptWaiters.get(msg.requestId ?? '')
+      if (waiter) {
+        imagePromptWaiters.delete(msg.requestId ?? '')
+        if (msg.error) waiter.reject(new Error(msg.error))
+        else waiter.resolve({ prompt: msg.prompt ?? '', lane: msg.lane ?? '' })
+      }
     } else if (msg.type === 'handoffs' && Array.isArray(msg.handoffs)) {
       useHandoffs.getState().replaceAll(msg.handoffs, msg.watch)
     } else if (msg.type === 'handoff_watch' && typeof msg.clipboardPaused === 'boolean') {
@@ -568,6 +581,35 @@ export function cancel(): void {
 export async function sendPlan(msg: { type: string } & Record<string, unknown>): Promise<void> {
   const ws = await connect()
   ws.send(JSON.stringify(msg))
+}
+
+/** Image prompts being written by the bridge, by request id. */
+const imagePromptWaiters = new Map<string, { resolve: (r: { prompt: string; lane: string }) => void; reject: (e: Error) => void }>()
+
+/**
+ * Phase 7: asks the bridge to turn an image brief into one detailed prompt on
+ * the cheapest working lane. Resolves with the prompt and the lane that wrote it.
+ */
+export async function requestImagePrompt(brief: Record<string, string>): Promise<{ prompt: string; lane: string }> {
+  const requestId = `img${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  const ws = await connect()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      imagePromptWaiters.delete(requestId)
+      reject(new Error('Writing the prompt took too long. Try again.'))
+    }, 120_000)
+    imagePromptWaiters.set(requestId, {
+      resolve: (r) => {
+        clearTimeout(timer)
+        resolve(r)
+      },
+      reject: (e) => {
+        clearTimeout(timer)
+        reject(e)
+      },
+    })
+    ws.send(JSON.stringify({ type: 'image_prompt', requestId, brief }))
+  })
 }
 
 /** The older name for `cancel()`. */

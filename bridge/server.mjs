@@ -843,6 +843,40 @@ const jobs = createJobs({
 const handoffs = createHandoffs({ broadcast })
 const plans = createPlans({ jobs, broadcast, claudeModel: MODEL, handoffs })
 
+/**
+ * Phase 7: turns your answers about an image into one detailed prompt, on the
+ * cheapest lane that works (free, then local, then Claude), for you to edit
+ * and approve before anything opens.
+ */
+async function writeImagePrompt(brief) {
+  const b = brief && typeof brief === 'object' ? brief : {}
+  const line = (label, v, fallback) => `${label}: ${String(v ?? '').trim() || fallback}`
+  if (!String(b.subject ?? '').trim()) throw new Error('say what the image is of')
+  const ask = [
+    'Write one detailed prompt for an image generator (ChatGPT images or Gemini).',
+    'Return only the prompt itself: no preamble, no quotes, no markdown.',
+    line('Subject', b.subject, ''),
+    line('Style', b.style, 'choose one that suits the subject'),
+    line('Aspect ratio', b.aspect, '1:1'),
+    line('Text in the image', b.text, 'none; ask for no text'),
+    line('Where it will be used', b.use, 'not stated'),
+    'Cover subject, composition, camera or medium, lighting, colour palette and mood, and state the aspect ratio.',
+    'If there is text, give its exact wording in quotes. Under 120 words.',
+  ].join('\n')
+  const available = new Set((await laneList({ claudeModel: MODEL })).filter((l) => l.available).map((l) => l.id))
+  const order = ['free', 'local', 'claude-cli'].filter((l) => available.has(l))
+  let lastErr = null
+  for (const lane of order) {
+    try {
+      const r = await jobs.run({ lane, prompt: ask, from: 'image', save: false })
+      return { prompt: r.text.replace(/^["'`]+|["'`]+$/g, '').trim(), lane }
+    } catch (err) {
+      lastErr = err
+    }
+  }
+  throw lastErr ?? new Error('no lane could write the prompt')
+}
+
 /** Reads a JSON request body, refusing anything over `max` bytes. */
 function readJson(req, max = 2_000_000) {
   return new Promise((resolve, reject) => {
@@ -926,7 +960,10 @@ const handleRequest = async (req, res) => {
       // the user still pastes it and presses Enter.
       if (req.method === 'POST' && req.url === '/jobs/handoff') {
         const body = await readJson(req)
-        return json(200, await handoffs.create({ app: String(body.app ?? ''), prompt: String(body.prompt ?? ''), from: 'hermes' }))
+        return json(
+          200,
+          await handoffs.create({ app: String(body.app ?? ''), prompt: String(body.prompt ?? ''), from: 'hermes', kind: body.image ? 'image' : 'general' }),
+        )
       }
       if (req.method === 'POST' && req.url === '/jobs/output') {
         const body = await readJson(req)
@@ -936,6 +973,24 @@ const handleRequest = async (req, res) => {
       return json(404, { error: 'no such job route' })
     } catch (err) {
       return json(err.status ?? 400, { error: String(err?.message ?? err) })
+    }
+  }
+
+  // An image job's file, for its card. Only files inside data/outputs.
+  if (req.method === 'GET' && req.url?.startsWith('/handoff-file?')) {
+    const q = new URL(req.url, 'http://x').searchParams
+    try {
+      const f = handoffs.filePath(q.get('id') ?? '', Number(q.get('n') ?? 0))
+      res.writeHead(200, {
+        ...cors,
+        'content-type': f.mime,
+        'cache-control': 'private, max-age=3600',
+        ...(q.get('download') === '1' ? { 'content-disposition': `attachment; filename="${f.name.replace(/"/g, '')}"` } : {}),
+      })
+      return res.end(readFileSync(f.path))
+    } catch (err) {
+      res.writeHead(404, cors)
+      return res.end(String(err?.message ?? err))
     }
   }
 
@@ -2049,6 +2104,24 @@ wss.on('connection', (socket) => {
       return
     }
 
+    // Phase 7: write an image prompt, then open it in one app or both.
+    if (msg.type === 'image_prompt') {
+      const requestId = typeof msg.requestId === 'string' ? msg.requestId : ''
+      void writeImagePrompt(msg.brief)
+        .then((r) => send({ type: 'image_prompt', requestId, ...r }))
+        .catch((err) => send({ type: 'image_prompt', requestId, error: String(err?.message ?? err) }))
+      return
+    }
+    if (msg.type === 'image_create') {
+      const apps = (Array.isArray(msg.apps) ? msg.apps : []).filter((a) => a === 'chatgpt' || a === 'gemini')
+      const prompt = String(msg.prompt ?? '')
+      const group = apps.length > 1 ? `g${Date.now().toString(36)}` : null
+      void (async () => {
+        for (const app of apps) await handoffs.create({ app, prompt, from: 'you', kind: 'image', group })
+      })().catch((err) => send({ type: 'toast', text: String(err?.message ?? err) }))
+      return
+    }
+
     // Handoff cards on the Outputs page.
     if (typeof msg.type === 'string' && msg.type.startsWith('handoff_')) {
       const id = typeof msg.id === 'string' ? msg.id : ''
@@ -2060,6 +2133,11 @@ wss.on('connection', (socket) => {
         else if (msg.type === 'handoff_status') handoffs.setStatus(id, String(msg.status ?? ''))
         else if (msg.type === 'handoff_reopen') void handoffs.reopen(id).catch(fail)
         else if (msg.type === 'handoff_pause') handoffs.pauseClipboard(Boolean(msg.paused))
+        else if (msg.type === 'handoff_attach') handoffs.attachData(id, String(msg.name ?? ''), String(msg.dataUrl ?? ''))
+        else if (msg.type === 'handoff_move') handoffs.moveFile(id, Number(msg.index), String(msg.to ?? ''))
+        else if (msg.type === 'handoff_canva') void handoffs.finishInCanva(id).catch(fail)
+        else if (msg.type === 'handoff_rerun') void handoffs.rerun(id).catch(fail)
+        else if (msg.type === 'handoff_remove') handoffs.remove(id)
       } catch (err) {
         fail(err)
       }
