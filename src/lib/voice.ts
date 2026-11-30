@@ -1,4 +1,5 @@
-import { BRIDGE_HTTP_URL } from '../config'
+import { BRIDGE_HTTP_URL, STT_ENGINE } from '../config'
+import * as whisper from './whisper'
 import { getMic } from './audio'
 import { speakingNow, speakingSince } from './tts'
 import { startVad, type Vad } from './vad'
@@ -333,7 +334,7 @@ function isEcho(heard: string, spoken: string): boolean {
  * apart in one glance.
  */
 export const diag = {
-  /** Which input engine is running: 'elevenlabs' (VAD+Scribe) or 'browser'. */
+  /** Which input engine is running: 'whisper' (VAD+local Whisper), 'elevenlabs' (VAD+Scribe) or 'browser'. */
   engine: 'browser',
   /** Whether the microphone pipeline is live. */
   running: false,
@@ -399,12 +400,38 @@ export async function startVoice(h: VoiceHandlers): Promise<Voice> {
     )
     return { stop: () => {}, live: () => false }
   }
-  diag.engine = caps().stt ? 'elevenlabs' : 'browser'
-  return caps().stt ? startElevenVoice(h) : startBrowserVoice(h)
+  // VITE_STT_ENGINE picks; 'auto' keeps the old rule. Scribe asked for without
+  // its key on the bridge falls back to the browser rather than going deaf.
+  const engine =
+    STT_ENGINE === 'whisper'
+      ? 'whisper'
+      : STT_ENGINE === 'browser'
+        ? 'browser'
+        : caps().stt
+          ? 'elevenlabs'
+          : 'browser'
+  diag.engine = engine
+  if (engine === 'whisper') return startVadVoice(h, whisper.transcribe)
+  return engine === 'elevenlabs' ? startVadVoice(h, scribe) : startBrowserVoice(h)
 }
 
-/** VAD + ElevenLabs Scribe. */
-async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
+/** ElevenLabs Scribe through the bridge: one segment in, its text out. */
+async function scribe(blob: Blob): Promise<string> {
+  const res = await fetch(`${BRIDGE_HTTP_URL}/stt`, {
+    method: 'POST',
+    headers: { 'content-type': blob.type || 'audio/webm' },
+    body: blob,
+  })
+  if (!res.ok) throw new Error(`stt ${res.status}`)
+  const { text } = (await res.json()) as { text?: string }
+  return text ?? ''
+}
+
+/**
+ * VAD + a transcriber: ElevenLabs Scribe, or Whisper in the browser. Either
+ * way the VAD cuts the speech into segments and this turns them into turns.
+ */
+async function startVadVoice(h: VoiceHandlers, transcriber: (blob: Blob) => Promise<string>): Promise<Voice> {
   let lastWake = 0
   let vad: Vad | null = null
 
@@ -451,20 +478,18 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
     if (mode === 'deaf') return
     const t0 = performance.now()
     try {
-      const res = await fetch(`${BRIDGE_HTTP_URL}/stt`, {
-        method: 'POST',
-        headers: { 'content-type': blob.type || 'audio/webm' },
-        body: blob,
-      })
-      diag.idleMs = Math.round(performance.now() - t0)
-      if (!res.ok) {
+      let text: string
+      try {
+        text = await transcriber(blob)
+      } catch (err) {
+        diag.idleMs = Math.round(performance.now() - t0)
         diag.restarts++
-        diag.lastError = `stt ${res.status}`
-        drop(`transcription failed (${res.status})`)
+        diag.lastError = String((err as Error)?.message ?? err)
+        drop(`transcription failed (${diag.lastError})`)
         return
       }
-      const { text } = (await res.json()) as { text?: string }
-      const said = (text ?? '').trim()
+      diag.idleMs = Math.round(performance.now() - t0)
+      const said = text.trim()
       diag.lastError = ''
 
       if (!said) {

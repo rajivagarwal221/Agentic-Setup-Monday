@@ -19,7 +19,8 @@ import * as hands from './lib/hands'
 import { listenForClap } from './lib/clap'
 import * as camera from './lib/camera'
 import * as kokoro from './lib/kokoro'
-import { TTS_ENGINE } from './config'
+import { TTS_ENGINE, STT_ENGINE } from './config'
+import * as whisper from './lib/whisper'
 import { forTool, attention } from './lib/fillers'
 import {
   ask,
@@ -508,6 +509,23 @@ export default function App() {
           voicePoll.current = null
         } else if (p > 0 && p < 1) {
           store.getState().setBootNote(`voice ${Math.round(p * 100)}%`)
+        }
+      }, 200)
+    }
+
+    // Same for local Whisper (phase 9): fetch the model while the wordmark
+    // fades up, so the first thing you say is not waiting on the download.
+    if (STT_ENGINE === 'whisper') {
+      void whisper.load().then((ok) => {
+        if (!ok) s.setError(`Local Whisper could not start (${whisper.lastError}). Set VITE_STT_ENGINE=auto to use another engine.`)
+      })
+      const hearPoll = setInterval(() => {
+        const p = whisper.loadProgress()
+        if (whisper.isReady() || whisper.isUnavailable()) {
+          clearInterval(hearPoll)
+          if (store.getState().bootNote.startsWith('hearing')) store.getState().setBootNote('')
+        } else if (p > 0 && p < 1) {
+          store.getState().setBootNote(`hearing ${Math.round(p * 100)}%`)
         }
       }, 200)
     }

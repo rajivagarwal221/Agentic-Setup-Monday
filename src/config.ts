@@ -115,6 +115,36 @@ export const TTS_ENGINE: 'kokoro' | 'system' = choice(
 )
 
 /**
+ * Which speech-to-text engine listens to you (phase 9).
+ *
+ *   'auto'       — ElevenLabs Scribe when the bridge has its key, otherwise the
+ *                  browser's own SpeechRecognition (the behaviour before phase 9).
+ *   'whisper'    — Whisper running in this browser (transformers.js, WebGPU or
+ *                  WASM). Free and offline once the model is cached; nothing you
+ *                  say leaves the laptop. The first start downloads the model.
+ *   'elevenlabs' — Scribe through the bridge (needs ELEVENLABS_API_KEY there).
+ *   'browser'    — the browser's SpeechRecognition (Chrome sends audio to Google).
+ */
+export const STT_ENGINE: 'auto' | 'whisper' | 'elevenlabs' | 'browser' = choice(
+  'VITE_STT_ENGINE',
+  import.meta.env.VITE_STT_ENGINE,
+  ['auto', 'whisper', 'elevenlabs', 'browser'] as const,
+  'auto',
+)
+
+/**
+ * The Whisper model, from the Hugging Face hub (ONNX builds by onnx-community).
+ *   whisper-tiny.en — fastest, English only (~40 MB quantised)
+ *   whisper-base.en — the default: better accuracy, still fast (~80 MB quantised)
+ *   whisper-base    — multilingual (Hindi, Marathi…), same size
+ *   whisper-small   — most accurate here, slower (~250 MB); fine on a 6 GB GPU
+ */
+export const WHISPER_MODEL = str(import.meta.env.VITE_WHISPER_MODEL) ?? 'onnx-community/whisper-base.en'
+
+/** For a multilingual model: the spoken language, or blank to detect it. */
+export const WHISPER_LANGUAGE = str(import.meta.env.VITE_WHISPER_LANGUAGE) ?? ''
+
+/**
  * Which Kokoro voice. All four are British male:
  *   bm_george — measured RP baritone, closest to the character
  *   bm_fable  — warmer
