@@ -154,3 +154,72 @@ test('a failing step that is not checked as ok fails its verifier', async () => 
   assert.equal(s.status, 'failed')
   assert.match(s.results[1].reason, /check failed: does not contain "Mumbai"/)
 })
+
+test('the planner may ask up to five questions once, then must plan', async () => {
+  await openState(':memory:')
+  const prompts = []
+  const jobs = {
+    run: async () => ({ text: 'ok' }),
+    saveOutput: () => 1,
+    structured: async (prompt) => {
+      prompts.push(prompt)
+      return prompts.length === 1
+        ? { summary: '', questions: ['Which city?', 'For whom?', 'Budget?', 'When?', 'How long?', 'Sixth?'], steps: [] }
+        : { summary: 'Trip', questions: ['Still curious?'], steps: [step(1, 'run_claude', { prompt: 'Plan a trip' })] }
+    },
+  }
+  const plans = createPlans({ jobs, broadcast: () => {}, claudeModel: 'm' })
+  const asked = await plans.create({ task: 'Plan a weekend trip' })
+  assert.equal(asked.status, 'asking')
+  assert.equal(asked.questions.length, 5, 'at most five')
+  assert.throws(() => plans.run(asked.id), /cannot run/)
+  const planned = await plans.answer(asked.id, ['Goa', 'two friends'])
+  assert.equal(planned.status, 'draft', 'no second round, even if the planner asks again')
+  assert.match(prompts[1], /must return the plan now/)
+  assert.match(prompts[1], /Q: Which city\?\nA: Goa/)
+  assert.match(prompts[1], /Q: Budget\?\nA: \(not answered/)
+})
+
+test('write-then-review adds a different family after the writer and rewires later steps', async () => {
+  const { addReviewStep } = await import('../bridge/plans.mjs')
+  const steps = [
+    step(1, 'read_file', { path: 'notes.md' }),
+    step(2, 'run_codex', { prompt: 'Write the script', context: '<step1.output>' }),
+    step(3, 'write_file', { path: 'script.py', content: '<step2.output>' }),
+    step(4, 'save_output', { content: 'From <step2.output> and <step3.output>' }),
+  ]
+  const out = addReviewStep(steps, 'a backup script', new Set(['claude-cli', 'codex-cli']))
+  assert.deepEqual(out.map((s) => `${s.id}:${s.tool}`), ['1:read_file', '2:run_codex', '3:run_claude', '4:write_file', '5:save_output'])
+  assert.equal(out[2].inputs.context, '<step2.output>')
+  assert.equal(out[3].inputs.content, '<step3.output>', 'later steps use the reviewed version')
+  assert.equal(out[4].inputs.content, 'From <step3.output> and <step4.output>')
+  assert.deepEqual(validatePlan(out), { ok: true, errors: [], todos: [] })
+
+  // Claude wrote it: Codex reviews. Nobody else available: refused.
+  const byClaude = addReviewStep([step(1, 'run_claude', { prompt: 'x' })], 't', new Set(['claude-cli', 'codex-cli']))
+  assert.equal(byClaude[1].tool, 'run_codex')
+  assert.throws(() => addReviewStep([step(1, 'run_claude', { prompt: 'x' })], 't', new Set(['claude-cli'])), /different company/)
+  assert.throws(() => addReviewStep([step(1, 'read_file', { path: 'a' })], 't', new Set(['claude-cli'])), /no writing step/)
+})
+
+test('a run records a plan event and a step_status for every step', async () => {
+  await openState(':memory:')
+  const events = []
+  const jobs = { ...fakeJobs({ 'claude-cli': ['draft'] }), event: (turn, type, data) => events.push({ turn, type, data }) }
+  const plans = createPlans({ jobs, broadcast: () => {}, claudeModel: 'm' })
+  const p = plans.propose({ task: 't', steps: [step(1, 'run_claude', { prompt: 'a' }), step(2, 'save_output', { content: '<step1.output>' })] })
+  plans.run(p.id)
+  await settle()
+  assert.deepEqual(events.map((e) => e.type), ['plan', 'step_status', 'step_status'])
+  assert.equal(events[0].turn, `plan-${p.id}`)
+  assert.deepEqual(events[0].data.steps, [{ id: 1, tool: 'run_claude' }, { id: 2, tool: 'save_output' }])
+  assert.deepEqual(events.slice(1).map((e) => `${e.data.id}:${e.data.state}`), ['1:done', '2:done'])
+})
+
+test('only an input that starts with TODO is a question; TODO markers inside text are content', () => {
+  const v = validatePlan([
+    step(1, 'run_free', { prompt: 'Write the email. Leave [TODO: phone number] for the user to fill in later.' }),
+    step(2, 'run_free', { prompt: '  TODO: who signs it?' }),
+  ])
+  assert.deepEqual(v.todos, [{ step: 2, field: 'prompt', question: 'who signs it?' }])
+})

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { openState, sessionEvents, recentSessions } from '../bridge/state.mjs'
 import { createJobs, tokenOk } from '../bridge/jobs.mjs'
+import { listOutputs, deleteOutput } from '../bridge/outputs.mjs'
 
 test('the job token is compared exactly', () => {
   const t = 'a'.repeat(48)
@@ -46,8 +47,10 @@ test('a Claude job runs read-only, is recorded, broadcast and saved as an output
 
   const types = frames.filter((f) => f.type === 'event').map((f) => f.event.type)
   assert.deepEqual(types, ['user_message', 'routing_decision', 'assistant_text', 'tool_use', 'tool_result', 'assistant_text', 'usage'])
-  const out = frames.find((f) => f.type === 'output')
-  assert.equal(out.output.text, 'Four.')
+  const out = frames.find((f) => f.type === 'output_item')
+  assert.equal(out.item.content, 'Four.')
+  assert.equal(listOutputs()[0].text, 'Four.')
+  deleteOutput(out.item.id)
 
   const [session] = recentSessions(1)
   assert.equal(session.lane, 'hermes')
@@ -63,9 +66,14 @@ test('unknown lanes and empty prompts are refused before anything runs', async (
   await assert.rejects(jobs.run({ lane: 'claude-cli', prompt: '  ' }), /empty/)
 })
 
-test('save_output broadcasts to open HUDs and says how many', async () => {
+test('save_output stores the output even with no HUD open, and shows it on any that are', async () => {
   await openState(':memory:')
-  const jobs = createJobs({ query: () => {}, model: 'm', broadcast: () => 2 })
-  assert.equal(jobs.saveOutput({ title: 'Notes', content: '# hi' }), 2)
+  const frames = []
+  const jobs = createJobs({ query: () => {}, model: 'm', broadcast: (f) => (frames.push(f), 0) })
+  assert.equal(jobs.saveOutput({ title: 'Notes', content: '# hi' }), 1)
+  const row = listOutputs()[0]
+  assert.equal(row.title, 'Notes')
+  assert.equal(frames[1].item.id, row.id)
+  deleteOutput(row.id)
   assert.throws(() => jobs.saveOutput({ content: '' }), /empty/)
 })

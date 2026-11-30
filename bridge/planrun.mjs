@@ -7,6 +7,7 @@ import {
   PLAN_TOOLS,
   plannerPrompt,
   resolveInputs,
+  addReviewStep,
   stepPrompt,
   validatePlan,
   verifyOutput,
@@ -49,6 +50,12 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
     savePlan(p)
     broadcast({ type: 'plan', plan: view(p) })
   }
+  /** The plan's own timeline in the event log: when it ran, and each step's state. */
+  const record = (p, type, data) => jobs.event?.(`plan-${p.id}`, type, data)
+  const stepEvent = (p, step) => {
+    const r = p.results[step.id] ?? {}
+    record(p, 'step_status', { plan: p.id, id: step.id, tool: step.tool, state: r.state, ...(r.reason ? { reason: r.reason } : {}) })
+  }
   const get = (id) => {
     const p = plans.get(id)
     if (!p) throw new Error(`no plan ${id}`)
@@ -75,10 +82,21 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
     return p
   }
 
-  /** Runs the planner for a plan, with similar past plans as examples. */
+  /**
+   * Runs the planner for a plan, with similar past plans as examples. On the
+   * first round it may come back with up to five questions instead of steps
+   * (the plan's DISCUSS step); after you answer, it must plan.
+   */
   async function draftWithPlanner(p, examples) {
     try {
-      const out = await jobs.structured(plannerPrompt(p.task, await available(), examples), PLAN_SCHEMA)
+      const mayAsk = !p.asked
+      const out = await jobs.structured(plannerPrompt(p.task, await available(), examples, { mayAsk }), PLAN_SCHEMA)
+      const questions = Array.isArray(out?.questions) ? out.questions.map(String).filter((q) => q.trim()).slice(0, 5) : []
+      if (mayAsk && questions.length > 0) {
+        p.questions = questions
+        p.status = 'asking'
+        return
+      }
       p.summary = String(out?.summary ?? '')
       p.steps = untrusted(out?.steps)
       p.validation = validate(p.steps)
@@ -114,6 +132,36 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
     }
     changed(p)
     await draftWithPlanner(p, past)
+    changed(p)
+    return view(p)
+  }
+
+  /**
+   * Your answers to the planner's questions. They join the task, and the
+   * planner must now produce the plan: there is no second round of questions.
+   */
+  async function answer(id, answers) {
+    const p = get(id)
+    if (p.status !== 'asking') throw new Error('this plan is not waiting for answers')
+    const qa = (p.questions ?? [])
+      .map((q, i) => `Q: ${q}\nA: ${String(answers?.[i] ?? '').trim() || '(not answered; use a TODO if it matters)'}`)
+      .join('\n')
+    p.task = `${p.task}\n\nAnswers to the planner's questions:\n${qa}`.slice(0, 8000)
+    p.asked = true
+    p.questions = []
+    p.status = 'drafting'
+    changed(p)
+    await draftWithPlanner(p, similarPlans(p.task, { limit: 3, threshold: 0.25 }))
+    changed(p)
+    return view(p)
+  }
+
+  /** Write-then-review: a review by another model family, after the writing step. */
+  async function addReview(id) {
+    const p = get(id)
+    if (p.status !== 'draft') throw new Error('add a review before the plan runs')
+    p.steps = addReviewStep(p.steps, p.task, await available())
+    p.validation = validate(p.steps)
     changed(p)
     return view(p)
   }
@@ -204,6 +252,7 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
     p.status = 'running'
     p.error = null
     changed(p)
+    record(p, 'plan', { id: p.id, task: p.task.slice(0, 500), mode: p.mode, steps: p.steps.map((s) => ({ id: s.id, tool: s.tool })) })
     let ranOne = false
     try {
       for (const step of p.steps) {
@@ -264,12 +313,14 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
         if (!check.ok) throw Object.assign(new Error(`check failed: ${check.reason}`), { verify: true })
         Object.assign(r, { state: 'done', output, reason: check.reason, ms: Date.now() - r.started })
         changed(p)
+        stepEvent(p, step)
         return 'ok'
       } catch (err) {
         if (signal.aborted) {
           Object.assign(r, { state: 'cancelled', reason: 'stopped' })
           p.status = 'cancelled'
           changed(p)
+          stepEvent(p, step)
           return 'cancelled'
         }
         r.reason = String(err?.message ?? err)
@@ -278,12 +329,14 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
         if (policy === 'skip') {
           r.state = 'skipped'
           changed(p)
+          stepEvent(p, step)
           return 'ok'
         }
         r.state = 'failed'
         p.status = policy === 'stop' ? 'failed' : 'waiting'
         p.error = `step ${step.id}: ${r.reason}`
         changed(p)
+        stepEvent(p, step)
         return 'halt'
       }
     }
@@ -292,5 +345,5 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   const list = () => [...plans.values()].sort((a, b) => b.updated - a.updated).slice(0, 20).map(view)
   const status = (id) => view(get(id))
 
-  return { create, replan, propose, update, run, next, decide, cancel, list, status }
+  return { create, replan, answer, addReview, propose, update, run, next, decide, cancel, list, status }
 }

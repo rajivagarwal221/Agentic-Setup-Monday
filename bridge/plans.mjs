@@ -31,6 +31,10 @@ export const PLAN_TOOLS = {
   write_file: { lane: null, about: "write a file into Monday's outputs folder (inputs: path relative to it, content)" },
   run_shell: { lane: null, about: 'run a PowerShell command (inputs: command, optional cwd). Read-only commands like git status run freely; anything else waits for the user to allow it' },
   read_url: { lane: null, about: 'read a web page as text (inputs: url)' },
+  browse_url: {
+    lane: null,
+    about: 'open a page in a real headless browser, for pages built by JavaScript that read_url sees as empty (inputs: url, optional screenshot: "yes")',
+  },
   handoff: {
     lane: null,
     about: `hand a polished prompt to an app the user finishes by hand (inputs: app = ${Object.keys(TARGETS).join(' | ')}, prompt). Copies the prompt and opens the app; the user presses Enter and saves the result, which Monday picks up`,
@@ -54,7 +58,12 @@ export const VERIFY_TYPES = ['non_empty', 'contains', 'min_length', 'json']
 export const MAX_STEPS = 12
 
 const REF = /<step(\d+)\.output>/g
-const TODO = /\bTODO\b/
+/**
+ * An input the user must fill is written as "TODO: <question>" from its first
+ * word. TODO markers inside a longer prompt ("[TODO: phone number]" left in a
+ * draft on purpose) are content, not questions.
+ */
+const TODO = /^\s*TODO\b/
 
 /**
  * Checks a plan before anything runs. Returns { ok, errors, todos }; todos
@@ -151,6 +160,53 @@ export function verifyOutput(step, output) {
   }
 }
 
+/** Which company each model lane belongs to, for write-then-review. */
+const FAMILY = { run_claude: 'anthropic', run_codex: 'openai', run_antigravity: 'google', run_free: 'open', run_local: 'open' }
+
+/**
+ * Adds a review step on a different model family right after the last
+ * writing step (write-then-review), renumbers what follows, and points later
+ * steps at the reviewed version instead of the draft. Returns the new steps,
+ * or throws when there is nothing to review or no other family to review it.
+ */
+export function addReviewStep(steps, task, available) {
+  const writer = [...steps].reverse().find((s) => FAMILY[s.tool])
+  if (!writer) throw new Error('there is no writing step to review')
+  const usable = (tool) => available.has(PLAN_TOOLS[tool].lane)
+  const reviewer =
+    FAMILY[writer.tool] === 'anthropic'
+      ? ['run_codex', 'run_antigravity'].find(usable)
+      : ['run_claude', 'run_codex', 'run_antigravity'].find((t) => FAMILY[t] !== FAMILY[writer.tool] && usable(t))
+  if (!reviewer) throw new Error('no model from a different company is available to review it')
+  const at = writer.id + 1
+  const bump = (v) =>
+    typeof v === 'string'
+      ? v.replace(REF, (m, n) => {
+          const k = Number(n)
+          // Later steps that used the draft now use the reviewed version.
+          if (k === writer.id) return `<step${at}.output>`
+          return k >= at ? `<step${k + 1}.output>` : m
+        })
+      : v
+  const review = {
+    id: at,
+    tool: reviewer,
+    inputs: {
+      prompt:
+        `Review the draft in the context against this task: ${JSON.stringify(task)}. ` +
+        'List the concrete problems (bugs, wrong facts, unclear or missing parts) in a few lines, then give the full corrected version.',
+      context: `<step${writer.id}.output>`,
+    },
+    expected: 'a short list of problems, then the corrected version',
+    on_failure: 'retry_once_then_ask',
+  }
+  return steps.flatMap((s) => {
+    if (s.id < writer.id) return [s]
+    if (s.id === writer.id) return [s, review]
+    return [{ ...s, id: s.id + 1, inputs: Object.fromEntries(Object.entries(s.inputs ?? {}).map(([k, v]) => [k, bump(v)])) }]
+  })
+}
+
 /** Fills <stepN.output> references from earlier results. */
 export function resolveInputs(inputs, outputs) {
   const out = {}
@@ -170,6 +226,7 @@ export const PLAN_SCHEMA = {
   type: 'object',
   properties: {
     summary: { type: 'string' },
+    questions: { type: 'array', items: { type: 'string' }, maxItems: 5 },
     steps: {
       type: 'array',
       items: {
@@ -189,6 +246,7 @@ export const PLAN_SCHEMA = {
               command: { type: 'string' },
               cwd: { type: 'string' },
               url: { type: 'string' },
+              screenshot: { type: 'string' },
               app: { type: 'string', enum: Object.keys(TARGETS) },
             },
             additionalProperties: false,
@@ -212,7 +270,7 @@ export const PLAN_SCHEMA = {
 }
 
 /** The planner's instructions, with the lanes that can actually run now. */
-export function plannerPrompt(task, available, examples = []) {
+export function plannerPrompt(task, available, examples = [], { mayAsk = true } = {}) {
   const tools = Object.entries(PLAN_TOOLS)
     .filter(([, t]) => t.lane === null || available.has(t.lane))
     .map(([name, t]) => `- ${name}: ${t.about}`)
@@ -232,13 +290,23 @@ Rules:
 - Save the user's paid plans: plain language work (summarise, rewrite, classify, draft) goes to run_free or
   run_local when available; run_claude for hard reasoning, the web or files; run_codex for code;
   run_antigravity only for very long inputs.
-- If you need a fact only the user knows, write the input as "TODO: <question>". Do not guess.
+${
+    mayAsk
+      ? `- Discuss first, briefly: if the plan would be wrong without facts only the user knows (which file, which
+  audience, a date, a budget), return up to 5 short questions in "questions" and an empty "steps". Ask only what
+  changes the plan. If you can plan without asking, return "questions": [] and the steps.`
+      : `- The user has answered your questions (they follow the task). You must return the plan now: "questions": [].`
+  }
+- If a fact is still unknown, write that input as "TODO: <question>". Do not guess.
 - "expected" says in a few words what a good output looks like. Add "verify" when a cheap check fits:
   {"type":"contains","text":"..."}, {"type":"min_length","n":200} or {"type":"json"}; otherwise omit it.
 - on_failure: "stop" for steps later ones depend on, "retry_once_then_ask" for flaky model steps,
   "skip" for nice-to-have steps.
+- Write then review: for code, or writing the user will publish or send, have one model family write and a
+  DIFFERENT family review (run_codex writes, run_claude reviews; or run_claude writes, run_codex reviews), with
+  the draft passed as "<stepN.output>" context. Ask the reviewer for the corrected version, and save that.
 - End with save_output when the result is something the user will keep.
-- Use the non-model tools (list_dir, read_file, read_url, run_shell, write_file) to gather or write
+- Use the non-model tools (list_dir, read_file, read_url, browse_url, run_shell, write_file) to gather or write
   things directly instead of asking a model to. Paths are Windows paths. Prefer read-only shell
   commands; only use another command when the task truly needs it, because the user must allow it.
 - "summary" is one sentence describing the plan.${pastPlans(examples)}`

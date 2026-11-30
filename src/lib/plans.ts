@@ -29,7 +29,9 @@ export type Plan = {
   task: string
   summary: string
   from: string
-  status: 'drafting' | 'draft' | 'running' | 'paused' | 'waiting' | 'done' | 'failed' | 'cancelled'
+  status: 'drafting' | 'asking' | 'draft' | 'running' | 'paused' | 'waiting' | 'done' | 'failed' | 'cancelled'
+  /** Up to five questions the planner asked before planning (status 'asking'). */
+  questions?: string[]
   steps: PlanStep[]
   validation: { ok: boolean; errors: string[]; todos: { step: number; field: string; question: string }[] }
   results: Record<string, StepResult>
@@ -58,6 +60,8 @@ export const PLAN_TOOL_NAMES = [
   'write_file',
   'run_shell',
   'read_url',
+  'browse_url',
+  'handoff',
 ] as const
 
 /** Each tool's inputs, main one first; mirrors TOOL_INPUTS in bridge/plans.mjs. */
@@ -73,6 +77,8 @@ export const TOOL_FIELDS: Record<string, string[]> = {
   write_file: ['path', 'content'],
   run_shell: ['command', 'cwd'],
   read_url: ['url'],
+  browse_url: ['url', 'screenshot'],
+  handoff: ['prompt', 'app'],
 }
 export const ON_FAILURE = ['stop', 'retry_once_then_ask', 'skip', 'ask'] as const
 
@@ -97,7 +103,7 @@ export const usePlans = create<State>((set, get) => ({
     set({ plans: { ...get().plans, [p.id]: p } })
     // A plan that just started drafting, or just arrived for approval, comes
     // to the front: that is the moment it needs you.
-    if (isNew && (p.status === 'drafting' || p.status === 'draft')) set({ openId: p.id, error: null })
+    if (isNew && (p.status === 'drafting' || p.status === 'draft' || p.status === 'asking')) set({ openId: p.id, error: null })
   },
   replaceAll: (list) => set({ plans: Object.fromEntries(list.map((p) => [p.id, p])) }),
   open: (openId) => set({ openId, error: null }),
@@ -108,4 +114,4 @@ export const usePlans = create<State>((set, get) => ({
 
 /** Plans that need a decision from you. */
 export const awaiting = (plans: Record<string, Plan>) =>
-  Object.values(plans).filter((p) => p.status === 'draft' || p.status === 'paused' || p.status === 'waiting')
+  Object.values(plans).filter((p) => p.status === 'draft' || p.status === 'paused' || p.status === 'waiting' || p.status === 'asking')

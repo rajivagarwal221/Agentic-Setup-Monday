@@ -7,7 +7,7 @@ import { create } from 'zustand'
  */
 export type Handoff = {
   id: string
-  app: 'chatgpt' | 'claude_web' | 'gemini' | 'canva'
+  app: 'chatgpt' | 'chatgpt_desktop' | 'claude_web' | 'gemini' | 'canva'
   label: string
   prompt: string
   from: string
@@ -31,6 +31,7 @@ export type Handoff = {
 
 export const HANDOFF_APPS: { id: Handoff['app']; label: string }[] = [
   { id: 'chatgpt', label: 'ChatGPT' },
+  { id: 'chatgpt_desktop', label: 'ChatGPT app (pastes for you)' },
   { id: 'gemini', label: 'Gemini' },
   { id: 'claude_web', label: 'Claude (web)' },
   { id: 'canva', label: 'Canva' },

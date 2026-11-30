@@ -14,6 +14,7 @@
  *   propose_plan  hand Monday a multi-step task; the user approves it on screen
  *   plan_status   follow a plan's steps and results
  *   recall_plans  plans that worked before for a similar task
+ *   search_outputs  search what is saved on the Outputs page
  *   handoff       open ChatGPT, Gemini, Claude or Canva with a prompt copied; the user sends it
  *
  * Hermes config (config.yaml, under mcp_servers):
@@ -131,7 +132,7 @@ server.registerTool(
   async ({ title, content, prompt }) => {
     try {
       const r = await call('/jobs/output', { title, content, prompt })
-      return ok(r.openHuds > 0 ? 'Saved to Monday Outputs.' : 'Recorded in Monday, but no Monday screen is open, so it is not on the Outputs page yet.')
+      return ok(r.saved ? 'Saved to Monday Outputs.' : 'Monday could not save it.')
     } catch (err) {
       return fail(err)
     }
@@ -147,7 +148,7 @@ it, checks it and presses Enter; nothing is sent for them. When they download th
 attaches it and puts it on the Outputs page. Use for image generation (ChatGPT, Gemini) and design finishing (Canva).
 Write the prompt complete and polished: the app sees nothing else.`,
     inputSchema: {
-      app: z.enum(['chatgpt', 'gemini', 'claude_web', 'canva']),
+      app: z.enum(['chatgpt', 'chatgpt_desktop', 'gemini', 'claude_web', 'canva']),
       prompt: z.string().min(1),
       image: z.boolean().optional().describe('true for an image job: the downloaded image becomes its result, with versions.'),
     },
@@ -198,6 +199,31 @@ Write unknown facts as "TODO: <question>" for the user to fill in.`,
   async ({ task, summary, steps }) => {
     try {
       return ok(describePlan(await call('/jobs/plan', { task, summary, steps })) + '\n\nWaiting for the user to approve it on Monday.')
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'search_outputs',
+  {
+    title: "Search Monday's Outputs",
+    description:
+      "Search everything saved on Monday's Outputs page (answers, code, notes, image and file names) and get the matches with their text. " +
+      'Use it before redoing work that may already exist.',
+    inputSchema: { query: z.string().min(1) },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ query }) => {
+    try {
+      const { items } = await call(`/jobs/outputs?q=${encodeURIComponent(query)}`)
+      if (!items.length) return ok('Nothing on the Outputs page matches that.')
+      return ok(
+        items
+          .map((o) => `[${o.type}] ${o.title} (${new Date(o.created).toLocaleDateString('en-CA')}, ${o.lane || 'added'})\n${String(o.content).slice(0, 1500)}`)
+          .join('\n\n---\n\n'),
+      )
     } catch (err) {
       return fail(err)
     }

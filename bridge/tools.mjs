@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { vetTarget } from './net.mjs'
 import { readPage } from './page.mjs'
+import { browsePage } from './browser.mjs'
 
 /**
  * Phase 5 tools a plan step can call directly, without a model:
@@ -15,6 +16,10 @@ import { readPage } from './page.mjs'
  *                                       else runs only if you tick "Allow" on
  *                                       the approval screen (step.confirmed)
  *   read_url   { url }                  a web page as text (SSRF-guarded fetch)
+ *   browse_url { url, screenshot? }     the page in a real headless browser (your
+ *                                       Chrome/Edge, empty profile), for pages
+ *                                       built by JavaScript; screenshot: "yes"
+ *                                       saves a full-page PNG to data/outputs
  *
  * Reads are limited to MONDAY_FILE_ROOTS (default: this project, Downloads,
  * Documents, Desktop, and the outputs folder) and never return secrets (.env,
@@ -23,6 +28,14 @@ import { readPage } from './page.mjs'
 
 const PROJECT = resolve(import.meta.dirname, '..')
 export const OUTPUTS_DIR = resolve(process.env.MONDAY_DATA_DIR ?? join(PROJECT, 'data'), 'outputs')
+
+/**
+ * Today's folder name in data/outputs, in this machine's own time zone.
+ * Not toISOString(): that is UTC, which filed anything saved before 5:30 am
+ * IST under the previous day.
+ */
+export const dayFolder = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const MAX_READ = 200_000
 const MAX_LIST = 500
 const MAX_SHELL_OUT = 20_000
@@ -94,6 +107,7 @@ export const TOOL_SPECS = {
   write_file: { path: true, content: true },
   run_shell: { command: true, cwd: false },
   read_url: { url: true },
+  browse_url: { url: true, screenshot: false },
 }
 
 const hasRef = (v) => typeof v === 'string' && /<step\d+\.output>/.test(v)
@@ -113,7 +127,7 @@ export function checkStep(step, env = process.env) {
       if (!hasRef(i.command) && !shellAllowed(i.command, env) && step.confirmed !== true)
         return `step ${step.id}: "${i.command}" is not on the allowlist; tick "Allow this command" to run it`
     }
-    if (step.tool === 'read_url' && !hasRef(i.url)) vetTarget(i.url)
+    if ((step.tool === 'read_url' || step.tool === 'browse_url') && !hasRef(i.url)) vetTarget(i.url)
   } catch (err) {
     return `step ${step.id}: ${err?.message ?? err}`
   }
@@ -207,6 +221,33 @@ export async function runTool(step, inputs, { signal, env = process.env } = {}) 
     case 'read_url': {
       const page = await readPage(inputs.url)
       return `${page.title ? `# ${page.title}\n` : ''}${page.url}\n\n${page.text}${page.truncated ? '\n\n[page clipped]' : ''}`
+    }
+    case 'browse_url': {
+      const wantShot = /^(yes|true|1)$/i.test(String(inputs.screenshot ?? '').trim())
+      let shot = null
+      if (wantShot) {
+        const dir = join(OUTPUTS_DIR, dayFolder())
+        mkdirSync(dir, { recursive: true })
+        const host = (() => {
+          try {
+            return new URL(inputs.url).hostname.replace(/[^\w.-]/g, '_')
+          } catch {
+            return 'page'
+          }
+        })()
+        shot = join(dir, `browse-${host}-${Date.now().toString(36)}.png`)
+      }
+      const page = await browsePage(inputs.url, { screenshotPath: shot, env })
+      return [
+        page.title ? `# ${page.title}` : '',
+        page.url,
+        shot ? `(screenshot saved: ${shot})` : '',
+        '',
+        page.text || '(the page shows no text)',
+        page.truncated ? '\n[page clipped]' : '',
+      ]
+        .filter((x, i) => x || i === 3)
+        .join('\n')
     }
     default:
       throw new Error(`no such tool ${step.tool}`)

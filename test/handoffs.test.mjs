@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { classifyLink, PARTIAL, createHandoffs, mimeOf } from '../bridge/handoffs.mjs'
 import { openState } from '../bridge/state.mjs'
 import { validatePlan } from '../bridge/plans.mjs'
+import { listOutputs, deleteOutput } from '../bridge/outputs.mjs'
 
 test('only exact app chat links are recognised, and their kind', () => {
   assert.deepEqual(classifyLink('https://chatgpt.com/c/abc-123'), { app: 'chatgpt', kind: 'private', url: 'https://chatgpt.com/c/abc-123' })
@@ -59,10 +60,14 @@ test('a handoff copies the prompt, opens the app and waits; nothing is sent', as
     assert.equal(h.link(made.id, 'https://chatgpt.com/share/abc').chat_link_kind, 'share')
     assert.throws(() => h.link(made.id, 'https://evil.example/c/abc'), /not a ChatGPT/)
 
-    // A pasted text answer goes to Outputs and closes the handoff.
+    // A pasted text answer is stored as an output, shown, and closes the handoff.
     const done = h.result(made.id, 'Here is your caption.')
     assert.equal(done.status, 'done')
-    assert.ok(frames.some((f) => f.type === 'output' && f.output.text === 'Here is your caption.' && f.output.lane === 'chatgpt'))
+    const item = frames.find((f) => f.type === 'output_item')?.item
+    assert.equal(item.content, 'Here is your caption.')
+    assert.equal(item.lane, 'chatgpt')
+    assert.equal(listOutputs()[0].text, 'Here is your caption.')
+    deleteOutput(item.id)
   } finally {
     rmSync(dl, { recursive: true, force: true })
   }
@@ -77,14 +82,17 @@ test('a file downloaded while a handoff waits is copied to outputs and linked', 
     const dest = h.importFile(join(dl, 'onji-logo.png'))
     assert.ok(dest && existsSync(dest))
     assert.deepEqual([...readFileSync(dest)], [0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
-    const out = frames.find((f) => f.type === 'output_file')
-    assert.equal(out.file.type, 'image')
-    assert.match(out.file.content, /^data:image\/png;base64,/)
-    assert.equal(out.file.prompt, 'Logo for ONJI')
+    // Stored in place as an output; the HUD gets a link, not the bytes.
+    const out = frames.find((f) => f.type === 'output_item').item
+    assert.equal(out.type, 'image')
+    assert.equal(out.content, `/outputs/file/${out.id}`)
+    assert.equal(out.prompt, 'Logo for ONJI')
+    assert.equal(listOutputs()[0].file, dest)
     const after = h.get(made.id)
     assert.equal(after.status, 'done')
     assert.equal(after.files[0].name, 'onji-logo.png')
-    rmSync(dest)
+    deleteOutput(out.id)
+    assert.equal(existsSync(dest), false)
     // With nothing waiting, downloads are left alone.
     writeFileSync(join(dl, 'other.pdf'), 'x')
     assert.equal(h.importFile(join(dl, 'other.pdf')), null)
@@ -101,12 +109,45 @@ test('the Downloads watcher picks up a finished download by itself', async () =>
     await new Promise((r) => setTimeout(r, 200))
     writeFileSync(join(dl, 'poster.png.crdownload'), 'partial')
     writeFileSync(join(dl, 'poster.png'), Buffer.from([1, 2, 3, 4]))
-    for (let i = 0; i < 40 && !frames.some((f) => f.type === 'output_file'); i++) await new Promise((r) => setTimeout(r, 200))
-    const out = frames.filter((f) => f.type === 'output_file')
+    for (let i = 0; i < 40 && !frames.some((f) => f.type === 'output_item'); i++) await new Promise((r) => setTimeout(r, 200))
+    const out = frames.filter((f) => f.type === 'output_item')
     assert.equal(out.length, 1)
-    assert.equal(out[0].file.name, 'poster.png')
-    rmSync(join(out[0].file.path ?? '', ''), { force: true })
+    assert.equal(out[0].item.name, 'poster.png')
+    deleteOutput(out[0].item.id)
   } finally {
     rmSync(dl, { recursive: true, force: true })
+  }
+})
+
+test('the ChatGPT app handoff pastes (never Enter), and falls back to the browser when it cannot', async () => {
+  await openState(':memory:')
+  for (const pastes of [true, false]) {
+    const frames = []
+    const opened = []
+    const pasted = []
+    const dl = mkdtempSync(join(tmpdir(), 'monday-desk-'))
+    try {
+      const h = createHandoffs({
+        broadcast: (f) => frames.push(f),
+        downloadsDir: dl,
+        opener: (u) => opened.push(u),
+        copier: async () => {},
+        paster: async (app) => (pasted.push(app), pastes),
+        watchers: false,
+      })
+      const made = await h.create({ app: 'chatgpt_desktop', prompt: 'Draft a reply' })
+      assert.deepEqual(pasted, ['ChatGPT'])
+      if (pastes) {
+        assert.deepEqual(opened, [], 'nothing opened when the app took the paste')
+        assert.ok(frames.some((f) => f.type === 'toast' && /press Enter there/.test(f.text)))
+      } else {
+        assert.deepEqual(opened, ['https://chatgpt.com/'])
+        assert.match(made.note, /opened in the browser instead/)
+      }
+      // A copied chatgpt.com link belongs to the desktop handoff too.
+      assert.equal(h.link(made.id, 'https://chatgpt.com/c/abc').chat_link_kind, 'private')
+    } finally {
+      rmSync(dl, { recursive: true, force: true })
+    }
   }
 })

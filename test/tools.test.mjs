@@ -80,3 +80,18 @@ test('plans from the planner or Hermes never arrive with a command pre-allowed',
   const ticked = plans.update(p.id, [{ ...p.steps[0], confirmed: true }])
   assert.equal(ticked.validation.ok, true)
 })
+
+test('output folders use the local date, not UTC', async () => {
+  const { dayFolder } = await import('../bridge/tools.mjs')
+  const d = new Date(2026, 11, 1, 1, 30) // 01:30 local time on 1 December
+  assert.equal(dayFolder(d), '2026-12-01')
+})
+
+test('the browser tool never reaches this machine or the local network', async () => {
+  const { hostBlocked } = await import('../bridge/browser.mjs')
+  for (const h of ['localhost', 'api.localhost', '127.0.0.1', '10.1.2.3', '192.168.0.10', '169.254.1.1', '[::1]', 'nas.local'])
+    assert.equal(hostBlocked(h), true, h)
+  for (const h of ['example.com', 'en.wikipedia.org', '8.8.8.8']) assert.equal(hostBlocked(h), false, h)
+  assert.match(checkStep({ id: 1, tool: 'browse_url', inputs: { url: 'http://127.0.0.1:8787/health' } }), /blocked host/)
+  assert.equal(checkStep({ id: 1, tool: 'browse_url', inputs: { url: 'https://example.com' } }), null)
+})

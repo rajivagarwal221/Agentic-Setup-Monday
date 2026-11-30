@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { BACKEND, BRIDGE_HTTP_URL } from '../config'
 
 /**
  * The Outputs page's data: every finished reply, and every image or file the
@@ -10,8 +11,12 @@ import { create } from 'zustand'
  * must cost persistence and nothing else, so the zustand list below is the
  * source of truth for the page and the database is a mirror of it.
  *
- * When the bridge grows a SQLite store this module's load/put/delete become
- * HTTP calls; the shape of `Output` is already the one the API will serve.
+ * With the bridge (the default), the bridge is the store: SQLite plus files
+ * under data/outputs/<date>/ (bridge/outputs.mjs), loaded and changed over
+ * HTTP, so plans, Hermes and every open window see the same outputs. The
+ * first load copies anything still kept only in this browser across, once,
+ * and leaves the browser copy as a backup. If the bridge cannot be reached the
+ * page falls back to IndexedDB and says so.
  */
 
 export type OutputType = 'text' | 'code' | 'image' | 'file'
@@ -83,6 +88,49 @@ async function tx<T>(
   })
 }
 
+const REMOTE = BACKEND === 'bridge'
+const MIGRATED_KEY = 'monday.outputs.migrated'
+
+/** Files come back as a path on the bridge; the page needs the full URL. */
+const absolute = (o: Output): Output =>
+  o.content.startsWith('/outputs/file/') ? { ...o, content: `${BRIDGE_HTTP_URL}${o.content}` } : o
+
+async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BRIDGE_HTTP_URL}${path}`, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+  })
+  const body = (await res.json().catch(() => ({}))) as T & { error?: string }
+  if (!res.ok) throw new Error(body.error ?? `the bridge answered ${res.status}`)
+  return body
+}
+
+/** Copies outputs kept only in this browser to the bridge, once. */
+async function migrate(known: Set<string>): Promise<Output[]> {
+  try {
+    if (localStorage.getItem(MIGRATED_KEY) === '1') return []
+  } catch {
+    /* storage blocked: try the copy anyway; ids make it idempotent */
+  }
+  const local = ((await tx<Output[]>('readonly', (s) => s.getAll()).catch(() => [])) ?? []).filter((o) => !known.has(o.id))
+  const moved: Output[] = []
+  for (const o of local) {
+    try {
+      const { item } = await api<{ item: Output }>('/outputs/import', { method: 'POST', body: JSON.stringify(o) })
+      moved.push(absolute(item))
+    } catch (err) {
+      console.warn('[outputs] could not move an output to the bridge; it stays in this browser:', err)
+      return moved
+    }
+  }
+  try {
+    localStorage.setItem(MIGRATED_KEY, '1')
+  } catch {
+    /* nothing to do */
+  }
+  return moved
+}
+
 const newId = () =>
   globalThis.crypto?.randomUUID?.() ??
   `o${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
@@ -95,8 +143,10 @@ export type Filter = 'all' | OutputType | 'waiting'
 type OutputsState = {
   items: Output[]
   loaded: boolean
-  /** False once any IndexedDB call has failed; the page says so. */
+  /** False once any save has failed; the page says so. */
   persisted: boolean
+  /** True while the bridge is the store (SQLite + data/outputs files). */
+  remote: boolean
   open: boolean
   /** The output shown in the detail modal, or null. */
   detail: string | null
@@ -110,6 +160,8 @@ type OutputsState = {
   update: (id: string, patch: Partial<Pick<Output, 'prompt' | 'notes' | 'title'>>) => void
   remove: (id: string) => void
   clear: () => void
+  /** An output the bridge saved itself (a lane answer, a download): show it. */
+  ingest: (o: Output) => void
   setOpen: (open: boolean) => void
   setDetail: (id: string | null) => void
   setFilter: (f: Filter) => void
@@ -129,6 +181,7 @@ export const useOutputs = create<OutputsState>((set, get) => {
     items: [],
     loaded: false,
     persisted: true,
+    remote: false,
     open: false,
     detail: null,
     filter: 'all',
@@ -137,6 +190,24 @@ export const useOutputs = create<OutputsState>((set, get) => {
 
     load: async () => {
       if (get().loaded) return
+      if (REMOTE) {
+        try {
+          const { items } = await api<{ items: Output[] }>('/outputs')
+          const fromBridge = items.map(absolute)
+          const known = new Set(fromBridge.map((o) => o.id))
+          // Anything added before the load finished is kept, and wins on id.
+          const mine = get().items.filter((o) => !known.has(o.id))
+          set({ items: [...mine, ...fromBridge].sort((a, b) => b.created - a.created), loaded: true, remote: true })
+          const moved = await migrate(new Set([...known, ...mine.map((o) => o.id)]))
+          if (moved.length) {
+            set((s) => ({ items: [...s.items, ...moved].sort((a, b) => b.created - a.created) }))
+            get().say(`Moved ${moved.length} output${moved.length === 1 ? '' : 's'} from this browser into Monday's store`)
+          }
+          return
+        } catch (err) {
+          console.warn('[outputs] the bridge store is unreachable; using this browser instead:', err)
+        }
+      }
       try {
         const rows = (await tx<Output[]>('readonly', (s) => s.getAll())) ?? []
         // Anything added before the load finished is kept, and wins on id.
@@ -152,11 +223,25 @@ export const useOutputs = create<OutputsState>((set, get) => {
 
     add: (partial) => {
       const o: Output = { ...partial, id: partial.id ?? newId(), created: partial.created ?? Date.now() }
-      set((s) => ({ items: [o, ...s.items] }))
-      tx('readwrite', (s) => {
-        s.put(o)
-      }).catch((err) => fail('save', err))
+      set((s) => ({ items: [o, ...s.items.filter((x) => x.id !== o.id)] }))
+      const local = () =>
+        tx('readwrite', (s) => {
+          s.put(o)
+        }).catch((err) => fail('save', err))
+      if (get().remote) {
+        api<{ item: Output }>('/outputs', { method: 'POST', body: JSON.stringify(o) })
+          .then(({ item }) => set((s) => ({ items: s.items.map((x) => (x.id === o.id ? absolute(item) : x)) })))
+          .catch((err) => {
+            console.warn('[outputs] the bridge did not save it; keeping it in this browser:', err)
+            void local()
+          })
+      } else void local()
       return o
+    },
+
+    ingest: (o) => {
+      const item = absolute(o)
+      set((s) => (s.items.some((x) => x.id === item.id) ? s : { items: [item, ...s.items] }))
     },
 
     update: (id, patch) => {
@@ -164,6 +249,10 @@ export const useOutputs = create<OutputsState>((set, get) => {
       if (!cur) return
       const row: Output = { ...cur, ...patch }
       set((s) => ({ items: s.items.map((o) => (o.id === id ? row : o)) }))
+      if (get().remote) {
+        api(`/outputs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }).catch((err) => fail('update', err))
+        return
+      }
       tx('readwrite', (s) => {
         s.put(row)
       }).catch((err) => fail('update', err))
@@ -174,6 +263,10 @@ export const useOutputs = create<OutputsState>((set, get) => {
         items: s.items.filter((o) => o.id !== id),
         detail: s.detail === id ? null : s.detail,
       }))
+      if (get().remote) {
+        api(`/outputs/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch((err) => fail('delete', err))
+        return
+      }
       tx('readwrite', (s) => {
         s.delete(id)
       }).catch((err) => fail('delete', err))
@@ -181,6 +274,10 @@ export const useOutputs = create<OutputsState>((set, get) => {
 
     clear: () => {
       set({ items: [], detail: null })
+      if (get().remote) {
+        api('/outputs', { method: 'DELETE' }).catch((err) => fail('clear', err))
+        return
+      }
       tx('readwrite', (s) => {
         s.clear()
       }).catch((err) => fail('clear', err))
@@ -346,7 +443,7 @@ export async function copyOutput(o: Output): Promise<void> {
   const { say } = useOutputs.getState()
   try {
     if (o.type === 'image') {
-      const png = await toPng(dataUrlToBlob(o.content))
+      const png = await toPng(await contentBlob(o))
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
     } else if (o.type === 'file') {
       await navigator.clipboard.writeText(o.name)
@@ -372,11 +469,19 @@ function slug(s: string) {
   )
 }
 
-export function downloadOutput(o: Output): void {
+/** The bytes of an image or file output, from its data: URL or from the bridge. */
+async function contentBlob(o: Output): Promise<Blob> {
+  if (o.content.startsWith('data:')) return dataUrlToBlob(o.content)
+  const res = await fetch(o.content)
+  if (!res.ok) throw new Error(`the file is not available (${res.status})`)
+  return res.blob()
+}
+
+export async function downloadOutput(o: Output): Promise<void> {
   try {
     const blob =
       o.type === 'image' || o.type === 'file'
-        ? dataUrlToBlob(o.content)
+        ? await contentBlob(o)
         : new Blob([o.content], { type: 'text/markdown;charset=utf-8' })
     const name =
       o.type === 'image' || o.type === 'file'

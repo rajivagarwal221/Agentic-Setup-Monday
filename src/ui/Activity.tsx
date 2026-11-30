@@ -92,7 +92,7 @@ function Events({ events, all }: { events: MondayEvent[]; all: MondayEvent[] }) 
           case 'user_message':
             return (
               <div key={k} className="act-you">
-                <span className="act-who">{e.data.from === 'hermes' ? 'Hermes' : e.data.from === 'plan' ? 'Plan' : 'You'}</span>
+                <span className="act-who">{e.data.from === 'hermes' ? 'Hermes' : e.data.from === 'plan' ? 'Plan' : e.data.from === 'image' ? 'Image' : 'You'}</span>
                 <span className="act-you-text">{String(e.data.text ?? '')}</span>
               </div>
             )
@@ -109,6 +109,42 @@ function Events({ events, all }: { events: MondayEvent[]; all: MondayEvent[] }) 
             return <ToolCall key={k} use={e} events={all} />
           case 'usage':
             return <Usage key={k} d={e.data} />
+          case 'plan':
+            return (
+              <div key={k} className="act-route">
+                <span className="out-chip">plan</span>
+                <span className="act-route-model">
+                  {Array.isArray(e.data.steps) ? `${e.data.steps.length} steps: ${e.data.steps.map((s: { tool: string }) => s.tool).join(' → ')}` : ''}
+                </span>
+              </div>
+            )
+          case 'step_status':
+            return (
+              <div key={k} className={`act-step act-step-${e.data.state}`}>
+                step {String(e.data.id)} · {String(e.data.tool)} · {String(e.data.state)}
+                {e.data.reason ? ` · ${String(e.data.reason).slice(0, 120)}` : ''}
+              </div>
+            )
+          case 'handoff':
+            return (
+              <div key={k} className="act-route">
+                <span className="out-chip">{String(e.data.app)}</span>
+                <span className="act-route-model">{e.data.kind === 'image' ? 'image job opened' : 'handoff opened'} · prompt copied</span>
+              </div>
+            )
+          case 'image_generated':
+            return (
+              <div key={k} className="act-route">
+                <span className="out-chip">image</span>
+                <span className="act-route-model">from {String(e.data.model)} · {String(e.data.path).split(/[\\/]/).pop()}</span>
+              </div>
+            )
+          case 'output_saved':
+            return (
+              <div key={k} className="act-step">
+                saved to Outputs{e.data.title ? `: ${String(e.data.title)}` : ''}
+              </div>
+            )
           case 'cancelled':
             return (
               <div key={k} className="act-flag act-stopped">

@@ -10,6 +10,7 @@
 
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { applyConfig } from './config.mjs'
 
 for (const name of ['.env.local', '.env']) {
   const file = fileURLToPath(new URL(`../${name}`, import.meta.url))
@@ -20,3 +21,7 @@ for (const name of ['.env.local', '.env']) {
     console.warn(`[monday] could not read ${name}: ${err.message}`)
   }
 }
+
+// Then monday.config.yaml (lanes, routes, handoffs, allowlists), filling in only
+// what the shell and the env files left unset. See bridge/config.mjs.
+applyConfig(fileURLToPath(new URL('../monday.config.yaml', import.meta.url)))

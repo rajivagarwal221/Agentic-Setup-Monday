@@ -5,7 +5,7 @@ import { ingestEvent, type MondayEvent } from './activity'
 import { useLanes, type Lane } from './lanes'
 import { usePlans, type Plan, type MemoryItem } from './plans'
 import { useHandoffs, type Handoff } from './handoffs'
-import { saveReply, useOutputs, type OutputType } from './outputs'
+import { saveReply, useOutputs, type Output } from './outputs'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -50,7 +50,7 @@ type Frame = {
   handoffs?: Handoff[]
   watch?: { clipboardPaused: boolean }
   clipboardPaused?: boolean
-  file?: { name: string; mime: string; type: OutputType; content: string; prompt: string; lane: string; model: string }
+  item?: Output
   items?: MemoryItem[]
   requestId?: string
   prompt?: string
@@ -244,19 +244,10 @@ function dispatch(ws: WebSocket) {
       useHandoffs.getState().setWatch({ clipboardPaused: msg.clipboardPaused })
     } else if (msg.type === 'toast' && msg.text) {
       useOutputs.getState().say(msg.text)
-    } else if (msg.type === 'output_file' && msg.file) {
-      // A download brought back by the Downloads watcher (bridge/handoffs.mjs).
-      const f = msg.file
-      useOutputs.getState().add({
-        type: f.type,
-        title: f.name,
-        prompt: f.prompt,
-        content: f.content,
-        lane: f.lane,
-        model: f.model,
-        mime: f.mime,
-        name: f.name,
-      })
+    } else if (msg.type === 'output_item' && msg.item) {
+      // Saved by the bridge itself (a lane answer, a download, a plan's
+      // save step, another window): it is already stored, so only show it.
+      useOutputs.getState().ingest(msg.item)
     } else if (msg.type === 'plan_memory' && Array.isArray(msg.items)) {
       usePlans.getState().setMemory(msg.items)
     } else if (msg.type === 'plan_error') {

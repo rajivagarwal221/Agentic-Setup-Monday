@@ -49,10 +49,41 @@ const SMALL_TALK = /^(hi|hello|hey|thanks|thank you|good (morning|afternoon|even
 /** Above this, an input is long enough to be worth a long-context lane. */
 export const LONG_INPUT = 8_000
 
-export function ruleRoute(text, available) {
+/**
+ * Your own routes, from monday.config.yaml (routes.rules) via MONDAY_ROUTES:
+ * a list of { match: "words, or phrases", lane }. Parsed once per value.
+ */
+let routesCache = { raw: null, rules: [] }
+function yourRoutes(env) {
+  const raw = env.MONDAY_ROUTES ?? ''
+  if (raw === routesCache.raw) return routesCache.rules
+  let rules = []
+  try {
+    rules = (JSON.parse(raw || '[]') ?? [])
+      .filter((r) => r && typeof r.match === 'string' && typeof r.lane === 'string')
+      .map((r) => {
+        const phrases = r.match.split(',').map((x) => x.trim()).filter(Boolean)
+        const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        return { lane: r.lane, phrases, re: new RegExp(`(?<![\\w])(${phrases.map(esc).join('|')})(?![\\w])`, 'i') }
+      })
+      .filter((r) => r.phrases.length)
+  } catch {
+    console.warn('[monday] MONDAY_ROUTES is not valid JSON; your route rules are ignored')
+  }
+  routesCache = { raw, rules }
+  return rules
+}
+
+export function ruleRoute(text, available, env = process.env) {
   const t = String(text ?? '').trim()
   const cheapest = available.has('local') ? 'local' : available.has('free') ? 'free' : null
-  if (t.length > LONG_INPUT && available.has('antigravity'))
+  // Your rules first: they say which model does which work.
+  for (const r of yourRoutes(env)) {
+    const m = r.re.exec(t)
+    if (m && available.has(r.lane)) return { lane: r.lane, reason: `your rule: "${m[1]}"`, yours: true }
+  }
+  const long = Number(env.MONDAY_LONG_INPUT) || LONG_INPUT
+  if (t.length > long && available.has('antigravity'))
     return { lane: 'antigravity', reason: 'very long input; long-context lane' }
   if (t.includes('```') || t.length > 600 || /^Context \(/.test(t))
     return { lane: 'claude-cli', reason: 'long or carries attached context' }
@@ -255,7 +286,8 @@ export async function route(text, { override = null, env = process.env, fetcher 
 
   // Only worth asking the router when there is a real choice to make, and
   // never for something the rules already know needs Claude.
-  const rules = ruleRoute(text, ids)
+  const rules = ruleRoute(text, ids, env)
+  if (rules.yours) return pick(rules.lane, rules.reason, 'your rule')
   const routerModel = env.MONDAY_ROUTER_MODEL || all.find((l) => l.id === 'local')?.model
   const routable = avail.filter((l) => l.id === 'claude-cli' || l.id === 'local' || l.id === 'free')
   if (routable.length > 1 && ids.has('local') && routerModel && rules.lane !== 'claude-cli' && rules.lane !== 'antigravity') {

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { startSession, logEvent, rawLog, resultText } from './state.mjs'
 import { benchOnRefusal, lanes, runCheap } from './router.mjs'
 import { runCliLane, CLI_TIMEOUT_MS } from './clis.mjs'
+import { saveReplyOutput, publicOutput } from './outputs.mjs'
 
 /**
  * Jobs from outside the HUD — today, Hermes over MCP (bridge/mcp.mjs).
@@ -171,7 +172,10 @@ export function createJobs({ query, model, effort, workspace, tools, hooks, canU
       emit(turn, 'usage', { in: r.usage?.in ?? null, out: r.usage?.out ?? null, cacheRead: r.usage?.cacheRead ?? null, ms, costUsd: r.usage?.costUsd ?? null })
       // Every finished answer lands on the Outputs page of any open HUD, unless
       // the caller saves deliberately (a plan's save_output step does).
-      if (save) broadcast({ type: 'output', output: { prompt, text: r.text, lane, model: shownModel ?? lane } })
+      if (save) {
+        const row = saveReplyOutput({ prompt, text: r.text, lane, model: shownModel ?? lane })
+        if (row) broadcast({ type: 'output_item', item: publicOutput(row) })
+      }
       return { text: r.text, lane, model: shownModel, ms }
     } catch (err) {
       if (signal?.aborted) {
@@ -189,7 +193,9 @@ export function createJobs({ query, model, effort, workspace, tools, hooks, canU
     if (typeof content !== 'string' || !content.trim()) throw new Error('content is empty')
     const turn = `${from}-out-${Date.now().toString(36)}`
     emit(turn, 'output_saved', { title: title ?? null, from })
-    return broadcast({ type: 'output', output: { prompt: prompt || title || `From ${from}`, text: content, lane: from, model: from } })
+    const row = saveReplyOutput({ prompt: prompt || title || `From ${from}`, text: content, lane: from, model: from, title })
+    broadcast({ type: 'output_item', item: publicOutput(row) })
+    return row ? 1 : 0
   }
 
   /**
@@ -251,5 +257,8 @@ export function createJobs({ query, model, effort, workspace, tools, hooks, canU
     }
   }
 
-  return { run, saveOutput, structured, recordTool }
+  /** Records one event (plan, step_status, handoff, image_generated …) under a turn. */
+  const event = (turn, type, data, parent = null) => emit(turn, type, data, parent)
+
+  return { run, saveOutput, structured, recordTool, event }
 }

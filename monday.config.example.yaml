@@ -1,0 +1,52 @@
+# Monday — lanes, routes, handoffs and allowlists in one place.
+#
+# Copy this to monday.config.yaml (git-ignored) and change what you need.
+# Everything is optional. A setting here only applies when the same variable
+# is not already set in the shell or .env.local, so those still win.
+# NEVER put keys here: API keys and tokens belong in .env.local only, and
+# anything that looks like a key in this file is ignored.
+
+lanes:
+  claude:
+    model: claude-opus-5        # JARVIS_MODEL
+    effort: high                # JARVIS_EFFORT
+  local:
+    model: qwen2.5:3b           # an Ollama model you have pulled (MONDAY_LOCAL_MODEL)
+    # ollama_url: http://127.0.0.1:11434
+  # router_model: qwen2.5:1.5b  # the Ollama model that makes routing decisions
+  free:
+    provider: groq              # its key goes in .env.local as GROQ_API_KEY
+    model: llama-3.3-70b-versatile
+  codex:
+    # model: gpt-5-codex
+    # path: C:/Users/you/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe
+  antigravity:
+    # model: gemini-3-pro
+  cli_timeout_ms: 180000
+
+routes:
+  # Your rules come first: any of these words or phrases sends the turn to
+  # that lane (when the lane is set up). Lanes: claude-cli, codex-cli,
+  # antigravity, free, local.
+  rules:
+    - match: "code, script, function, bug, refactor"
+      lane: codex-cli
+    - match: "summarise, summarize, rewrite, translate, proofread"
+      lane: free
+  # Inputs longer than this go to Antigravity's long context.
+  long_input_chars: 8000
+
+handoffs:
+  # downloads_dir: C:/Users/you/Downloads
+  clipboard_watch: true         # watch for ChatGPT/Gemini/Claude/Canva chat links while a handoff waits
+
+allowlists:
+  # Extra shell commands a plan may run without your tick (exact text).
+  shell:
+    - git fetch
+  # Folders plans may read. Default: this project, Downloads, Documents,
+  # Desktop and data/outputs.
+  # file_roots:
+  #   - C:/Users/you/AI
+  #   - C:/Users/you/Documents
+  shell_timeout_ms: 60000

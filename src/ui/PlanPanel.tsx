@@ -23,6 +23,8 @@ const TOOL_LABEL: Record<string, string> = {
   write_file: 'Write file',
   run_shell: 'Shell command',
   read_url: 'Read web page',
+  browse_url: 'Open in browser',
+  handoff: 'Hand off to an app',
 }
 
 /** Fields that hold a lot of text get a textarea; the rest a single line. */
@@ -30,6 +32,7 @@ const LONG_FIELD = new Set(['prompt', 'content', 'context'])
 
 const STATUS_LABEL: Record<Plan['status'], string> = {
   drafting: 'Planning…',
+  asking: 'A few questions first',
   draft: 'Waiting for your approval',
   running: 'Running',
   paused: 'Paused',
@@ -332,6 +335,31 @@ export function PlanPanel() {
             </div>
 
             {plan.status === 'drafting' && <p className="act-note">The planner is writing the steps. This usually takes under a minute.</p>}
+        {plan.status === 'asking' && (
+          <form
+            className="plan-todos"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void send({ type: 'plan_answer', id: plan.id, answers: (plan.questions ?? []).map((_, i) => answers[`q${i}`] ?? '') })
+            }}
+          >
+            <div className="act-label">The planner needs to know</div>
+            {(plan.questions ?? []).map((q, i) => (
+              <label key={q} className="plan-todo">
+                <span>{q}</span>
+                <input type="text" value={answers[`q${i}`] ?? ''} onChange={(e) => setAnswers({ ...answers, [`q${i}`]: e.target.value })} />
+              </label>
+            ))}
+            <div className="hand-form-row">
+              <button type="submit" className="bl-btn">
+                Answer and plan
+              </button>
+              <button type="button" className="bl-btn" onClick={() => void send({ type: 'plan_answer', id: plan.id, answers: [] })}>
+                Skip, plan anyway
+              </button>
+            </div>
+          </form>
+        )}
             {error && (
               <div className="act-flag act-err" role="alert">
                 {error}
@@ -397,6 +425,14 @@ export function PlanPanel() {
                 Save edits
               </button>
             )}
+            <button
+              type="button"
+              className="bl-btn"
+              title="Have a model from a different company check the writing step and give a corrected version"
+              onClick={() => void send({ type: 'plan_review', id: plan.id })}
+            >
+              Add a review step
+            </button>
             <button type="button" className="bl-btn out-danger" onClick={() => void send({ type: 'plan_cancel', id: plan.id })}>
               Discard
             </button>

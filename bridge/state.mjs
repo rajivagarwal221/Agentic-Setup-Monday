@@ -75,6 +75,24 @@ export async function openState(file = join(ROOT, 'monday.db')) {
         created INTEGER NOT NULL,
         updated INTEGER NOT NULL
       );
+      -- Outputs (section 6): every result, with its file under data/outputs/.
+      -- text holds the words of text and code outputs, for search.
+      CREATE TABLE IF NOT EXISTS outputs (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        prompt TEXT NOT NULL DEFAULT '',
+        notes TEXT,
+        lane TEXT,
+        model TEXT,
+        mime TEXT,
+        name TEXT,
+        file TEXT,
+        text TEXT,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS outputs_created ON outputs(created);
       -- Plans: the task, its steps, every step's result, and where it got to.
       CREATE TABLE IF NOT EXISTS plans (
         id TEXT PRIMARY KEY,
@@ -293,6 +311,52 @@ export function markMemoryUsed(id) {
 export function forgetPlan(id) {
   if (!db) return false
   return db.prepare('DELETE FROM plan_memory WHERE id = ?').run(id).changes > 0
+}
+
+/* -------------------------------------------------------------- outputs */
+
+export function putOutput(row) {
+  if (!db) throw new Error('the event log is not available, so outputs cannot be saved')
+  db.prepare(
+    `INSERT INTO outputs (id, type, title, prompt, notes, lane, model, mime, name, file, text, created, updated)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET title = excluded.title, prompt = excluded.prompt, notes = excluded.notes,
+       file = excluded.file, text = excluded.text, updated = excluded.updated`,
+  ).run(
+    row.id, row.type, row.title, row.prompt ?? '', row.notes ?? null, row.lane ?? null, row.model ?? null,
+    row.mime ?? null, row.name ?? null, row.file ?? null, row.text ?? null, row.created, Date.now(),
+  )
+}
+
+export const getOutput = (id) => db?.prepare('SELECT * FROM outputs WHERE id = ?').get(id) ?? null
+
+export function listOutputs(limit = 2000) {
+  if (!db) return []
+  return db.prepare('SELECT * FROM outputs ORDER BY created DESC LIMIT ?').all(limit)
+}
+
+/** Outputs whose title, prompt, notes or text contain the query, newest first. */
+export function searchOutputs(query, limit = 20) {
+  if (!db) return []
+  const q = `%${String(query ?? '').replace(/[%_]/g, (c) => `\\${c}`)}%`
+  return db
+    .prepare(
+      `SELECT * FROM outputs WHERE title LIKE ? ESCAPE '\\' OR prompt LIKE ? ESCAPE '\\'
+       OR notes LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\' ORDER BY created DESC LIMIT ?`,
+    )
+    .all(q, q, q, q, limit)
+}
+
+export function patchOutput(id, patch) {
+  const cur = getOutput(id)
+  if (!cur) return null
+  const next = { ...cur, ...Object.fromEntries(Object.entries(patch).filter(([k]) => ['title', 'prompt', 'notes'].includes(k))) }
+  putOutput(next)
+  return getOutput(id)
+}
+
+export function deleteOutputRow(id) {
+  return db ? db.prepare('DELETE FROM outputs WHERE id = ?').run(id).changes > 0 : false
 }
 
 /** Saves a handoff's full state (insert or replace). */

@@ -29,3 +29,5 @@ public/mediapipe/
 # Monday: secrets and the local event log (bridge/state.mjs)
 .env
 data/
+# Your own lanes, routes and allowlists (copy of monday.config.example.yaml)
+monday.config.yaml

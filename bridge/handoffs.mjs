@@ -4,7 +4,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, watch, wri
 import { homedir } from 'node:os'
 import { basename, extname, join, parse } from 'node:path'
 import { saveHandoff, recentHandoffs, deleteHandoff } from './state.mjs'
-import { OUTPUTS_DIR } from './tools.mjs'
+import { OUTPUTS_DIR, dayFolder } from './tools.mjs'
+import { saveOutput, saveReplyOutput, publicOutput } from './outputs.mjs'
 
 /**
  * Handoffs (phase 6): the finishing step that happens in another app.
@@ -33,6 +34,10 @@ import { OUTPUTS_DIR } from './tools.mjs'
 
 export const TARGETS = {
   chatgpt: { label: 'ChatGPT', url: 'https://chatgpt.com/' },
+  // The desktop app (brief section 7: method paste, auto_enter false). Monday
+  // pastes into its message box and never presses Enter. Its chat links are
+  // the same chatgpt.com links, so they attach the same way.
+  chatgpt_desktop: { label: 'ChatGPT app', url: 'https://chatgpt.com/', paste: 'ChatGPT', linkApp: 'chatgpt' },
   claude_web: { label: 'Claude', url: 'https://claude.ai/new' },
   gemini: { label: 'Gemini', url: 'https://gemini.google.com/app' },
   canva: { label: 'Canva', url: 'https://www.canva.com/' },
@@ -99,6 +104,42 @@ function copyToClipboard(text) {
   })
 }
 
+/**
+ * Pastes the clipboard into a desktop app's window: brings the window whose
+ * process and title are the app's to the front, checks that it really is the
+ * foreground window, then sends Ctrl+V. Never Enter. Resolves to true when it
+ * pasted, false when the app is not open or something else took the focus.
+ */
+export function pasteIntoWindow(app) {
+  if (process.platform !== 'win32') return Promise.resolve(false)
+  const name = String(app).replace(/[^\w .-]/g, '')
+  const script = `
+$p = Get-Process -Name '${name}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*${name}*' } | Select-Object -First 1
+if (-not $p) { 'absent'; exit }
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class MondayWin {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+'@
+[void][MondayWin]::ShowWindowAsync($p.MainWindowHandle, 9)
+[void][MondayWin]::SetForegroundWindow($p.MainWindowHandle)
+Start-Sleep -Milliseconds 400
+if ([MondayWin]::GetForegroundWindow() -ne $p.MainWindowHandle) { 'focus-lost'; exit }
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.SendKeys]::SendWait('^v')
+'pasted'`
+  return new Promise((resolve) => {
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true })
+    let out = ''
+    ps.stdout.setEncoding('utf8').on('data', (c) => (out += c))
+    ps.on('error', () => resolve(false))
+    ps.on('close', () => resolve(out.trim().endsWith('pasted')))
+  })
+}
+
 /* ------------------------------------------------------------ handoffs */
 
 export function createHandoffs({
@@ -106,8 +147,10 @@ export function createHandoffs({
   downloadsDir = process.env.MONDAY_DOWNLOADS_DIR ?? join(homedir(), 'Downloads'),
   opener = openInBrowser,
   copier = copyToClipboard,
+  paster = pasteIntoWindow,
   watchers = true,
   clipboardWatch = process.env.MONDAY_CLIPBOARD_WATCH !== '0',
+  record = () => {},
 }) {
   const handoffs = new Map()
   for (const h of recentHandoffs(30).reverse()) if (h?.id) handoffs.set(h.id, h)
@@ -161,9 +204,21 @@ export function createHandoffs({
       copied = false
       h.note = `could not copy the prompt: ${err?.message ?? err}`
     }
-    opener(target.url)
+    // The desktop app: paste into it (never Enter). If it is not open, or the
+    // focus went elsewhere, fall back to the web app with the prompt copied.
+    let pasted = false
+    if (target.paste && copied) pasted = await paster(target.paste).catch(() => false)
+    if (!pasted) opener(target.url)
+    if (target.paste && !pasted) h.note = 'The ChatGPT app was not open or not in front, so ChatGPT opened in the browser instead.'
     changed(h)
-    toast(copied ? `Prompt copied. Paste it into ${target.label} and press Enter.` : `Opened ${target.label}; copy the prompt from the card.`)
+    record(`handoff-${h.id}`, 'handoff', { id: h.id, app, kind: h.kind, prompt: h.prompt.slice(0, 500), from })
+    toast(
+      pasted
+        ? `Prompt pasted into the ${target.label}. Check it and press Enter there.`
+        : copied
+          ? `Prompt copied. Paste it into ${target.paste ? 'ChatGPT' : target.label} and press Enter.`
+          : `Opened ${target.label}; copy the prompt from the card.`,
+    )
     return view(h)
   }
 
@@ -190,7 +245,8 @@ export function createHandoffs({
     if (typeof text !== 'string' || !text.trim()) throw new Error('the pasted result is empty')
     h.result = text.trim()
     h.status = 'done'
-    broadcast({ type: 'output', output: { prompt: h.prompt, text: h.result, lane: h.app, model: h.label } })
+    const row = saveReplyOutput({ prompt: h.prompt, text: h.result, lane: h.app, model: h.label })
+    if (row) broadcast({ type: 'output_item', item: publicOutput(row) })
     changed(h)
     return view(h)
   }
@@ -227,7 +283,7 @@ export function createHandoffs({
    * Outputs page, recorded as a version with where it came from.
    */
   function keep(h, name, write, source) {
-    const day = new Date().toISOString().slice(0, 10)
+    const day = dayFolder()
     const dir = join(OUTPUTS_DIR, day)
     mkdirSync(dir, { recursive: true })
     // Characters Windows forbids in file names, and control characters, become _.
@@ -236,22 +292,23 @@ export function createHandoffs({
     for (let n = 2; existsSync(dest); n++) dest = join(dir, `${parse(safe).name}-${n}${parse(safe).ext}`)
     write(dest)
     const mime = mimeOf(safe)
-    const buf = readFileSync(dest)
     const isImage = mime.startsWith('image/')
     const isText = TEXTUAL.has(mime)
-    broadcast({
-      type: 'output_file',
-      file: {
-        name: safe,
-        mime,
-        type: isImage ? 'image' : isText ? 'text' : 'file',
-        content: isText ? buf.toString('utf8') : `data:${mime};base64,${buf.toString('base64')}`,
-        prompt: h.prompt,
-        lane: source,
-        model: TARGETS[source]?.label ?? source,
-        path: dest,
-      },
+    // Stored as an output where it already is: the file is not copied again,
+    // and the HUD gets a link to it rather than the bytes over the socket.
+    const row = saveOutput({
+      type: isImage ? 'image' : isText ? 'text' : 'file',
+      title: safe,
+      prompt: h.prompt,
+      lane: source,
+      model: TARGETS[source]?.label ?? source,
+      mime,
+      name: safe,
+      ...(isText ? { content: readFileSync(dest, 'utf8') } : { path: dest }),
     })
+    broadcast({ type: 'output_item', item: publicOutput(row) })
+    if (h.kind === 'image' && isImage)
+      record(`handoff-${h.id}`, 'image_generated', { path: dest, prompt: h.prompt.slice(0, 500), model: TARGETS[source]?.label ?? source, lane: source, job: h.id, seed: null })
     h.files.push({ name: safe, path: dest, mime, source, created: Date.now() })
     h.status = 'done'
     h.finishing = null
@@ -428,7 +485,7 @@ while ($true) {
           toast(`Linked your Canva design to job #${finishing.id}.`)
           continue
         }
-        const h = waiting().find((x) => x.app === found.app)
+        const h = waiting().find((x) => (TARGETS[x.app]?.linkApp ?? x.app) === found.app)
         if (!h || h.chat_url === found.url) continue
         h.chat_url = found.url
         h.chat_link_kind = found.kind

@@ -50,6 +50,16 @@ import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
 import { createPlans } from './planrun.mjs'
 import { createHandoffs } from './handoffs.mjs'
+import {
+  saveOutput,
+  publicOutput,
+  outputFile,
+  deleteOutput,
+  clearOutputs,
+  listOutputs,
+  searchOutputs,
+  patchOutput,
+} from './outputs.mjs'
 
 /** Lanes that run as a frontier CLI subprocess rather than an HTTP model. */
 const CLI_LANES = new Set(['codex-cli', 'antigravity'])
@@ -795,6 +805,8 @@ function corsFor(req) {
   if (origin) {
     headers['access-control-allow-origin'] = origin
     headers['access-control-allow-headers'] = 'content-type'
+    // The Outputs page edits and deletes over PATCH and DELETE (section 6).
+    headers['access-control-allow-methods'] = 'GET, POST, PATCH, DELETE, OPTIONS'
   }
   return headers
 }
@@ -843,7 +855,7 @@ const jobs = createJobs({
 // only from a HUD. See planrun.mjs for the lifecycle.
 // Handoffs (phase 6): prompts finished in ChatGPT, Gemini, Claude or Canva by
 // you, with Downloads and copied chat links brought back. See handoffs.mjs.
-const handoffs = createHandoffs({ broadcast })
+const handoffs = createHandoffs({ broadcast, record: (turn, type, data) => jobs.event(turn, type, data) })
 const plans = createPlans({ jobs, broadcast, claudeModel: MODEL, handoffs })
 
 /**
@@ -955,6 +967,11 @@ const handleRequest = async (req, res) => {
           : await plans.create({ task: String(body.task ?? ''), from: 'hermes' })
         return json(200, plan)
       }
+      // Hermes may search Monday's outputs (read-only).
+      if (req.method === 'GET' && req.url?.startsWith('/jobs/outputs?')) {
+        const q = new URL(req.url, 'http://x').searchParams.get('q') ?? ''
+        return json(200, { items: searchOutputs(q, 20).map((r) => ({ ...publicOutput(r), content: r.text ?? `(file: ${r.name || r.title})` })) })
+      }
       // Hermes may look up remembered plans (read-only).
       if (req.method === 'GET' && req.url?.startsWith('/jobs/memory?')) {
         const q = new URL(req.url, 'http://x').searchParams.get('q') ?? ''
@@ -975,10 +992,48 @@ const handleRequest = async (req, res) => {
       }
       if (req.method === 'POST' && req.url === '/jobs/output') {
         const body = await readJson(req)
-        const huds = jobs.saveOutput({ title: body.title, content: body.content, prompt: body.prompt })
-        return json(200, { saved: true, openHuds: huds })
+        const saved = jobs.saveOutput({ title: body.title, content: body.content, prompt: body.prompt })
+        return json(200, { saved: Boolean(saved) })
       }
       return json(404, { error: 'no such job route' })
+    } catch (err) {
+      return json(err.status ?? 400, { error: String(err?.message ?? err) })
+    }
+  }
+
+  // Outputs (section 6): the page's list, stored here in SQLite plus files
+  // under data/outputs. Same host and origin checks as every route; writes
+  // come only from the HUD's own origin.
+  if (req.url === '/outputs' || req.url?.startsWith('/outputs/') || req.url?.startsWith('/outputs?')) {
+    const json = (status, body) => {
+      res.writeHead(status, { ...cors, 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    const path = req.url.split('?')[0]
+    try {
+      if (req.method === 'GET' && path === '/outputs') return json(200, { items: listOutputs().map((r) => publicOutput(r)) })
+      if (req.method === 'GET' && path.startsWith('/outputs/file/')) {
+        const f = outputFile(decodeURIComponent(path.slice('/outputs/file/'.length)))
+        if (!f) return json(404, { error: 'no such file' })
+        res.writeHead(200, { ...cors, 'content-type': f.mime, 'cache-control': 'private, max-age=86400' })
+        return res.end(readFileSync(f.path))
+      }
+      if (req.method === 'POST' && (path === '/outputs' || path === '/outputs/import')) {
+        const body = await readJson(req, 40_000_000)
+        const item = publicOutput(saveOutput(body))
+        // Other open HUDs learn about it too.
+        if (path === '/outputs') broadcast({ type: 'output_item', item })
+        return json(200, { item })
+      }
+      if (req.method === 'PATCH' && path.startsWith('/outputs/')) {
+        const row = patchOutput(decodeURIComponent(path.slice('/outputs/'.length)), await readJson(req))
+        return row ? json(200, { item: publicOutput(row) }) : json(404, { error: 'no such output' })
+      }
+      if (req.method === 'DELETE' && path === '/outputs') return json(200, { deleted: clearOutputs() })
+      if (req.method === 'DELETE' && path.startsWith('/outputs/')) {
+        return json(200, { deleted: deleteOutput(decodeURIComponent(path.slice('/outputs/'.length))) })
+      }
+      return json(404, { error: 'no such outputs route' })
     } catch (err) {
       return json(err.status ?? 400, { error: String(err?.message ?? err) })
     }
@@ -2107,6 +2162,8 @@ wss.on('connection', (socket) => {
         else if (msg.type === 'plan_decide') plans.decide(id, String(msg.choice ?? ''))
         else if (msg.type === 'plan_cancel') plans.cancel(id)
         else if (msg.type === 'plan_replan') void plans.replan(id).catch(fail)
+        else if (msg.type === 'plan_review') void plans.addReview(id).catch(fail)
+        else if (msg.type === 'plan_answer') void plans.answer(id, Array.isArray(msg.answers) ? msg.answers : []).catch(fail)
         else if (msg.type === 'plan_memory_list') send({ type: 'plan_memory', items: listMemory(100) })
         else if (msg.type === 'plan_memory_forget') {
           forgetPlan(Number(msg.memoryId))
