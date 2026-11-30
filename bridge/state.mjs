@@ -62,6 +62,19 @@ export async function openState(file = join(ROOT, 'monday.db')) {
         created INTEGER NOT NULL,
         updated INTEGER NOT NULL
       );
+      -- Plan memory (phase 8): plans that finished cleanly, kept so the planner
+      -- can reuse or learn from them for similar tasks. words is the task's
+      -- content words, for matching; uses counts how often it was reused.
+      CREATE TABLE IF NOT EXISTS plan_memory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task TEXT NOT NULL,
+        words TEXT NOT NULL,
+        summary TEXT,
+        steps TEXT NOT NULL,
+        uses INTEGER NOT NULL DEFAULT 0,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+      );
       -- Plans: the task, its steps, every step's result, and where it got to.
       CREATE TABLE IF NOT EXISTS plans (
         id TEXT PRIMARY KEY,
@@ -186,6 +199,100 @@ export function savePlan(plan) {
   } catch (err) {
     console.warn('[monday] could not record plan:', err?.message ?? err)
   }
+}
+
+/* --------------------------------------------------------- plan memory */
+
+/** Words that say nothing about what a task is. */
+const STOP = new Set(
+  ('a an the and or but if then so to of in on at for from with by about as is are was were be been being ' +
+    'do does did can could would should will may might must i me my we our you your it its they them this that ' +
+    'these those what which who how why when where please just also into than too very some any all each more ' +
+    'most other such no not only own same here there now get make give tell say monday then')
+    .split(' '),
+)
+
+/** A task's content words, lowercased and de-duplicated. Exported for tests. */
+export function contentWords(text) {
+  const words = String(text ?? '')
+    .toLowerCase()
+    .match(/[a-z0-9][a-z0-9+#.-]*/g) ?? []
+  return [...new Set(words.filter((w) => w.length > 2 && !STOP.has(w)))]
+}
+
+const jaccard = (a, b) => {
+  const A = new Set(a)
+  const B = new Set(b)
+  let shared = 0
+  for (const w of A) if (B.has(w)) shared++
+  const union = A.size + B.size - shared
+  return union ? shared / union : 0
+}
+
+/**
+ * Keeps a plan that finished cleanly. A near-identical one already kept (same
+ * task words, same tools in the same order) is refreshed instead of doubled.
+ * Returns the memory id, or null when recording is unavailable.
+ */
+export function rememberPlan({ task, summary = '', steps }) {
+  if (!db || !Array.isArray(steps) || steps.length === 0) return null
+  const words = contentWords(task)
+  const tools = steps.map((s) => s.tool).join(',')
+  const now = Date.now()
+  try {
+    for (const row of db.prepare('SELECT id, words, steps FROM plan_memory ORDER BY id DESC LIMIT 300').all()) {
+      const same = JSON.parse(row.steps).map((s) => s.tool).join(',') === tools
+      if (same && jaccard(words, row.words.split(' ')) >= 0.9) {
+        db.prepare('UPDATE plan_memory SET task = ?, summary = ?, steps = ?, updated = ? WHERE id = ?').run(
+          task, summary, JSON.stringify(steps), now, row.id,
+        )
+        return row.id
+      }
+    }
+    const r = db
+      .prepare('INSERT INTO plan_memory (task, words, summary, steps, created, updated) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(task, words.join(' '), summary, JSON.stringify(steps), now, now)
+    return Number(r.lastInsertRowid)
+  } catch (err) {
+    console.warn('[monday] could not remember plan:', err?.message ?? err)
+    return null
+  }
+}
+
+/** Kept plans most like this task, best first, at or above `threshold`. */
+export function similarPlans(task, { limit = 3, threshold = 0.25 } = {}) {
+  if (!db) return []
+  const mine = contentWords(task)
+  if (mine.length === 0) return []
+  return db
+    .prepare('SELECT * FROM plan_memory ORDER BY updated DESC LIMIT 500')
+    .all()
+    .map((r) => ({ ...r, steps: safeParse(r.steps), score: jaccard(mine, r.words.split(' ')) }))
+    .filter((r) => r.score >= threshold)
+    .sort((a, b) => b.score - a.score || b.uses - a.uses)
+    .slice(0, limit)
+    .map(({ words: _w, ...r }) => r)
+}
+
+export function listMemory(limit = 100) {
+  if (!db) return []
+  return db
+    .prepare('SELECT id, task, summary, steps, uses, created, updated FROM plan_memory ORDER BY updated DESC LIMIT ?')
+    .all(limit)
+    .map((r) => ({ ...r, steps: safeParse(r.steps) }))
+}
+
+export function markMemoryUsed(id) {
+  try {
+    db?.prepare('UPDATE plan_memory SET uses = uses + 1, updated = ? WHERE id = ?').run(Date.now(), id)
+  } catch {
+    /* best effort */
+  }
+}
+
+export function forgetPlan(id) {
+  if (!db) return false
+  return db.prepare('DELETE FROM plan_memory WHERE id = ?').run(id).changes > 0
 }
 
 /** Saves a handoff's full state (insert or replace). */

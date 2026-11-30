@@ -41,6 +41,9 @@ import {
   resultText,
   recentSessions,
   sessionEvents,
+  listMemory,
+  forgetPlan,
+  similarPlans,
 } from './state.mjs'
 import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
@@ -951,6 +954,11 @@ const handleRequest = async (req, res) => {
           ? plans.propose({ task: body.task, summary: body.summary, steps: body.steps, from: 'hermes' })
           : await plans.create({ task: String(body.task ?? ''), from: 'hermes' })
         return json(200, plan)
+      }
+      // Hermes may look up remembered plans (read-only).
+      if (req.method === 'GET' && req.url?.startsWith('/jobs/memory?')) {
+        const q = new URL(req.url, 'http://x').searchParams.get('q') ?? ''
+        return json(200, { plans: similarPlans(q, { limit: 5, threshold: 0.15 }) })
       }
       if (req.method === 'GET' && req.url?.startsWith('/jobs/plan?')) {
         const id = new URL(req.url, 'http://x').searchParams.get('id') ?? ''
@@ -2098,6 +2106,12 @@ wss.on('connection', (socket) => {
         else if (msg.type === 'plan_next') plans.next(id)
         else if (msg.type === 'plan_decide') plans.decide(id, String(msg.choice ?? ''))
         else if (msg.type === 'plan_cancel') plans.cancel(id)
+        else if (msg.type === 'plan_replan') void plans.replan(id).catch(fail)
+        else if (msg.type === 'plan_memory_list') send({ type: 'plan_memory', items: listMemory(100) })
+        else if (msg.type === 'plan_memory_forget') {
+          forgetPlan(Number(msg.memoryId))
+          send({ type: 'plan_memory', items: listMemory(100) })
+        }
       } catch (err) {
         fail(err)
       }

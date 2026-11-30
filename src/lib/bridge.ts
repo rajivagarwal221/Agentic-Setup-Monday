@@ -3,7 +3,7 @@ import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 import { ingestEvent, type MondayEvent } from './activity'
 import { useLanes, type Lane } from './lanes'
-import { usePlans, type Plan } from './plans'
+import { usePlans, type Plan, type MemoryItem } from './plans'
 import { useHandoffs, type Handoff } from './handoffs'
 import { saveReply, useOutputs, type OutputType } from './outputs'
 
@@ -51,6 +51,7 @@ type Frame = {
   watch?: { clipboardPaused: boolean }
   clipboardPaused?: boolean
   file?: { name: string; mime: string; type: OutputType; content: string; prompt: string; lane: string; model: string }
+  items?: MemoryItem[]
   requestId?: string
   prompt?: string
   lane?: string
@@ -256,6 +257,8 @@ function dispatch(ws: WebSocket) {
         mime: f.mime,
         name: f.name,
       })
+    } else if (msg.type === 'plan_memory' && Array.isArray(msg.items)) {
+      usePlans.getState().setMemory(msg.items)
     } else if (msg.type === 'plan_error') {
       usePlans.getState().setError(msg.message ?? 'The plan request failed.')
     } else if (msg.type === 'lanes' && Array.isArray(msg.lanes)) {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { usePlans, awaiting, PLAN_TOOL_NAMES, ON_FAILURE, TOOL_FIELDS, type Plan, type PlanStep } from '../lib/plans'
+import { usePlans, awaiting, PLAN_TOOL_NAMES, ON_FAILURE, TOOL_FIELDS, type Plan, type PlanStep, type MemoryItem } from '../lib/plans'
 import { sendPlan } from '../lib/bridge'
 import { useOutputs } from '../lib/outputs'
 import { Markdown } from './Markdown'
@@ -181,10 +181,45 @@ function StepEditor({
   )
 }
 
+/**
+ * Phase 8: the plans Monday remembers. Each one finished cleanly; a similar
+ * task later reuses it (near-identical) or learns from it (similar). Forget
+ * removes it for good.
+ */
+function MemoryList({ items }: { items: MemoryItem[] | null }) {
+  if (items === null) return <p className="act-note">Loading remembered plans…</p>
+  if (items.length === 0)
+    return (
+      <p className="act-note">
+        Nothing remembered yet. Every plan that finishes cleanly is kept here, and a similar task later starts from it instead of
+        from scratch.
+      </p>
+    )
+  return (
+    <ul className="mem-list">
+      {items.map((m) => (
+        <li key={m.id} className="mem-item">
+          <p className="plan-text">{m.task}</p>
+          <div className="plan-step-foot">
+            <span>{m.steps.map((s) => TOOL_LABEL[s.tool] ?? s.tool).join(' → ')}</span>
+            <span>reused {m.uses}×</span>
+            <span>{new Date(m.updated).toLocaleDateString()}</span>
+            <button type="button" className="bl-btn out-danger" onClick={() => void send({ type: 'plan_memory_forget', memoryId: m.id })}>
+              Forget
+            </button>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function PlanPanel() {
   const openId = usePlans((s) => s.openId)
   const plan = usePlans((s) => (openId ? s.plans[openId] : undefined))
   const error = usePlans((s) => s.error)
+  const memory = usePlans((s) => s.memory)
+  const [showMemory, setShowMemory] = useState(false)
   const close = () => usePlans.getState().open(null)
 
   // Local edits until you run or save them; reset whenever the bridge sends a new version.
@@ -255,6 +290,17 @@ export function PlanPanel() {
         <h2>Plan</h2>
         <span className={`plan-status plan-status-${plan.status}`}>{STATUS_LABEL[plan.status]}</span>
         <div className="act-head-acts">
+          <button
+            type="button"
+            className="bl-btn"
+            aria-pressed={showMemory}
+            onClick={() => {
+              if (!showMemory) void send({ type: 'plan_memory_list' })
+              setShowMemory(!showMemory)
+            }}
+          >
+            {showMemory ? 'Back to plan' : 'Memory'}
+          </button>
           <button type="button" className="bl-btn" onClick={close} aria-label="Close plan">
             Close
           </button>
@@ -262,60 +308,79 @@ export function PlanPanel() {
       </header>
 
       <div className="act-body">
-        <div className="plan-task">
-          <span className="act-who">{plan.from === 'hermes' ? 'From Hermes' : 'Task'}</span>
-          <p>{plan.task}</p>
-          {plan.summary && <p className="plan-summary">{plan.summary}</p>}
-        </div>
+        {showMemory ? (
+          <MemoryList items={memory} />
+        ) : (
+          <>
+            <div className="plan-task">
+              <span className="act-who">{plan.from === 'hermes' ? 'From Hermes' : 'Task'}</span>
+              <p>{plan.task}</p>
+              {plan.summary && <p className="plan-summary">{plan.summary}</p>}
+              {plan.basedOn && (
+                <p className="plan-memory">
+                  {plan.basedOn.reused
+                    ? `Reused your plan for “${plan.basedOn.task}” (${Math.round(plan.basedOn.score * 100)}% alike), so the planner was not called.`
+                    : `Planned with ${plan.basedOn.count} past plan${plan.basedOn.count === 1 ? '' : 's'} as examples; closest: “${plan.basedOn.task}”.`}
+                  {plan.basedOn.reused && plan.status === 'draft' && (
+                    <button type="button" className="act-link" onClick={() => void send({ type: 'plan_replan', id: plan.id })}>
+                      Plan it fresh
+                    </button>
+                  )}
+                </p>
+              )}
+              {plan.status === 'done' && plan.remembered ? <p className="plan-memory">Remembered for next time.</p> : null}
+            </div>
 
-        {plan.status === 'drafting' && <p className="act-note">The planner is writing the steps. This usually takes under a minute.</p>}
-        {error && (
-          <div className="act-flag act-err" role="alert">
-            {error}
-          </div>
-        )}
-        {plan.error && <div className="act-flag act-err">{plan.error}</div>}
-        {plan.validation.errors.length > 0 && (
-          <div className="act-flag act-err" role="alert">
-            Fix before running:
-            <ul>
-              {plan.validation.errors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+            {plan.status === 'drafting' && <p className="act-note">The planner is writing the steps. This usually takes under a minute.</p>}
+            {error && (
+              <div className="act-flag act-err" role="alert">
+                {error}
+              </div>
+            )}
+            {plan.error && <div className="act-flag act-err">{plan.error}</div>}
+            {plan.validation.errors.length > 0 && (
+              <div className="act-flag act-err" role="alert">
+                Fix before running:
+                <ul>
+                  {plan.validation.errors.map((e) => (
+                    <li key={e}>{e}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
-        {todos.length > 0 && editable && (
-          <div className="plan-todos">
-            <div className="act-label">The planner needs these from you</div>
-            {todos.map((t) => (
-              <label key={`${t.step}:${t.field}`} className="plan-todo">
-                <span>
-                  Step {t.step}: {t.question}
-                </span>
-                <input
-                  type="text"
-                  value={answers[`${t.step}:${t.field}`] ?? ''}
-                  onChange={(e) => setAnswers({ ...answers, [`${t.step}:${t.field}`]: e.target.value })}
+            {todos.length > 0 && editable && (
+              <div className="plan-todos">
+                <div className="act-label">The planner needs these from you</div>
+                {todos.map((t) => (
+                  <label key={`${t.step}:${t.field}`} className="plan-todo">
+                    <span>
+                      Step {t.step}: {t.question}
+                    </span>
+                    <input
+                      type="text"
+                      value={answers[`${t.step}:${t.field}`] ?? ''}
+                      onChange={(e) => setAnswers({ ...answers, [`${t.step}:${t.field}`]: e.target.value })}
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {plan.steps.length === 0 && plan.status !== 'drafting' && <p className="act-note">This plan has no steps.</p>}
+            <ol className="plan-steps">
+              {(editable ? steps : plan.steps).map((s, i) => (
+                <StepEditor
+                  key={s.id}
+                  step={s}
+                  editable={editable && plan.results[s.id]?.state !== 'done'}
+                  result={plan.results[s.id]}
+                  onChange={(next) => setSteps(steps.map((x, j) => (j === i ? next : x)))}
                 />
-              </label>
-            ))}
-          </div>
+              ))}
+            </ol>
+          </>
         )}
-
-        {plan.steps.length === 0 && plan.status !== 'drafting' && <p className="act-note">This plan has no steps.</p>}
-        <ol className="plan-steps">
-          {(editable ? steps : plan.steps).map((s, i) => (
-            <StepEditor
-              key={s.id}
-              step={s}
-              editable={editable && plan.results[s.id]?.state !== 'done'}
-              result={plan.results[s.id]}
-              onChange={(next) => setSteps(steps.map((x, j) => (j === i ? next : x)))}
-            />
-          ))}
-        </ol>
       </div>
 
       <footer className="plan-foot">

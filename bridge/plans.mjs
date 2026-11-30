@@ -212,7 +212,7 @@ export const PLAN_SCHEMA = {
 }
 
 /** The planner's instructions, with the lanes that can actually run now. */
-export function plannerPrompt(task, available) {
+export function plannerPrompt(task, available, examples = []) {
   const tools = Object.entries(PLAN_TOOLS)
     .filter(([, t]) => t.lane === null || available.has(t.lane))
     .map(([name, t]) => `- ${name}: ${t.about}`)
@@ -241,5 +241,20 @@ Rules:
 - Use the non-model tools (list_dir, read_file, read_url, run_shell, write_file) to gather or write
   things directly instead of asking a model to. Paths are Windows paths. Prefer read-only shell
   commands; only use another command when the task truly needs it, because the user must allow it.
-- "summary" is one sentence describing the plan.`
+- "summary" is one sentence describing the plan.${pastPlans(examples)}`
+}
+
+/** Plans that worked before, as examples for the planner (phase 8 memory). */
+function pastPlans(examples) {
+  if (!examples?.length) return ''
+  const clip = (v) => (typeof v === 'string' && v.length > 300 ? `${v.slice(0, 300)}…` : v)
+  const shown = examples.map((m, i) => {
+    const steps = (m.steps ?? []).map((s) => ({ ...s, inputs: Object.fromEntries(Object.entries(s.inputs ?? {}).map(([k, v]) => [k, clip(v)])) }))
+    return `Example ${i + 1} (task: ${JSON.stringify(m.task)}):\n${JSON.stringify(steps)}`
+  })
+  return `
+
+Plans that worked before for similar tasks. Reuse their structure where it fits this task, and change
+every input to match this task; never copy details that belong to the old one:
+${shown.join('\n')}`
 }

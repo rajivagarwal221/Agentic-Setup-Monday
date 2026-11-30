@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { savePlan, recentPlans } from './state.mjs'
+import { savePlan, recentPlans, rememberPlan, similarPlans, markMemoryUsed } from './state.mjs'
 import { checkStep, runTool } from './tools.mjs'
 import { lanes } from './router.mjs'
 import {
@@ -25,6 +25,9 @@ import {
  * Hermes may propose a plan and read its status, never run one.
  * Every change is saved to SQLite and broadcast to every open HUD.
  */
+/** At or above this task similarity, a remembered plan is reused as the draft. */
+export const REUSE_AT = 0.8
+
 export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   const plans = new Map()
   const controllers = new Map()
@@ -72,21 +75,58 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
     return p
   }
 
-  /** Asks the planner for steps. Resolves once the draft is ready (or failed). */
-  async function create({ task, from = 'you' }) {
-    if (typeof task !== 'string' || !task.trim()) throw new Error('the task is empty')
-    const p = newPlan(task, from)
-    changed(p)
+  /** Runs the planner for a plan, with similar past plans as examples. */
+  async function draftWithPlanner(p, examples) {
     try {
-      const out = await jobs.structured(plannerPrompt(p.task, await available()), PLAN_SCHEMA)
+      const out = await jobs.structured(plannerPrompt(p.task, await available(), examples), PLAN_SCHEMA)
       p.summary = String(out?.summary ?? '')
       p.steps = untrusted(out?.steps)
       p.validation = validate(p.steps)
       p.status = 'draft'
+      p.basedOn = examples.length
+        ? { id: examples[0].id, task: examples[0].task, score: examples[0].score, reused: false, count: examples.length }
+        : null
     } catch (err) {
       p.status = 'failed'
       p.error = `planning failed: ${err?.message ?? err}`
     }
+  }
+
+  /**
+   * Makes a draft for a task. A remembered plan for a near-identical task is
+   * reused as it is (no planner call: nothing spent); otherwise the planner
+   * writes one, with the closest past plans as examples to adapt.
+   */
+  async function create({ task, from = 'you', fresh = false }) {
+    if (typeof task !== 'string' || !task.trim()) throw new Error('the task is empty')
+    const p = newPlan(task, from)
+    const past = similarPlans(p.task, { limit: 3, threshold: 0.25 })
+    const best = past[0]
+    if (!fresh && best && best.score >= REUSE_AT) {
+      p.summary = best.summary ?? ''
+      p.steps = untrusted(best.steps)
+      p.validation = validate(p.steps)
+      p.status = 'draft'
+      p.basedOn = { id: best.id, task: best.task, score: best.score, reused: true, count: 1 }
+      markMemoryUsed(best.id)
+      changed(p)
+      return view(p)
+    }
+    changed(p)
+    await draftWithPlanner(p, past)
+    changed(p)
+    return view(p)
+  }
+
+  /** "Plan it fresh": replaces a reused draft with one from the planner. */
+  async function replan(id) {
+    const p = get(id)
+    if (p.status !== 'draft') throw new Error(`cannot re-plan a plan that is ${p.status}`)
+    p.status = 'drafting'
+    p.results = {}
+    changed(p)
+    const past = similarPlans(p.task, { limit: 3, threshold: 0.25 }).filter((m) => m.id !== p.basedOn?.id || !p.basedOn?.reused)
+    await draftWithPlanner(p, past)
     changed(p)
     return view(p)
   }
@@ -179,6 +219,11 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
         ranOne = true
       }
       p.status = 'done'
+      // A plan that finished cleanly is remembered for similar tasks later.
+      // Ticks on shell commands are not kept: a reused plan asks again.
+      if (!p.steps.some((s) => p.results[s.id]?.state === 'failed')) {
+        p.remembered = rememberPlan({ task: p.task, summary: p.summary, steps: untrusted(p.steps) })
+      }
       changed(p)
     } finally {
       if (controllers.get(p.id) === ctrl) controllers.delete(p.id)
@@ -247,5 +292,5 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   const list = () => [...plans.values()].sort((a, b) => b.updated - a.updated).slice(0, 20).map(view)
   const status = (id) => view(get(id))
 
-  return { create, propose, update, run, next, decide, cancel, list, status }
+  return { create, replan, propose, update, run, next, decide, cancel, list, status }
 }

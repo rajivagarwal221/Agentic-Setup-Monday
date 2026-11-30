@@ -3773,3 +3773,7 @@ kbd {
 .hand-files li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 0; }
 .hand-files a { color: color-mix(in srgb, var(--accent) 85%, white); }
 .hand-files .lane-pick { height: 22px; max-width: 140px; font-size: 9.5px; }
+
+.plan-memory { margin: 6px 0 0; font-size: 11.5px; color: #b8f5d0; text-transform: none; letter-spacing: 0.01em; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.mem-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mem-item { padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent); background: color-mix(in srgb, var(--accent) 4%, rgba(12, 9, 34, 0.6)); }

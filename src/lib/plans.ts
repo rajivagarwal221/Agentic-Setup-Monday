@@ -35,9 +35,16 @@ export type Plan = {
   results: Record<string, StepResult>
   mode: 'all' | 'step'
   error: string | null
+  /** Phase 8: the remembered plan this one came from or learned from. */
+  basedOn?: { id: number; task: string; score: number; reused: boolean; count: number } | null
+  /** The memory id it was saved under once it finished cleanly. */
+  remembered?: number | null
   created: number
   updated: number
 }
+
+/** A plan kept in memory (bridge/state.mjs plan_memory). */
+export type MemoryItem = { id: number; task: string; summary: string | null; steps: PlanStep[]; uses: number; created: number; updated: number }
 
 export const PLAN_TOOL_NAMES = [
   'run_claude',
@@ -77,6 +84,8 @@ type State = {
   replaceAll: (list: Plan[]) => void
   open: (id: string | null) => void
   setError: (e: string | null) => void
+  memory: MemoryItem[] | null
+  setMemory: (m: MemoryItem[]) => void
 }
 
 export const usePlans = create<State>((set, get) => ({
@@ -93,6 +102,8 @@ export const usePlans = create<State>((set, get) => ({
   replaceAll: (list) => set({ plans: Object.fromEntries(list.map((p) => [p.id, p])) }),
   open: (openId) => set({ openId, error: null }),
   setError: (error) => set({ error }),
+  memory: null,
+  setMemory: (memory) => set({ memory }),
 }))
 
 /** Plans that need a decision from you. */

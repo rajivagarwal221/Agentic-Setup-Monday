@@ -13,6 +13,7 @@
  *   save_output   put something on Monday's Outputs page
  *   propose_plan  hand Monday a multi-step task; the user approves it on screen
  *   plan_status   follow a plan's steps and results
+ *   recall_plans  plans that worked before for a similar task
  *   handoff       open ChatGPT, Gemini, Claude or Canva with a prompt copied; the user sends it
  *
  * Hermes config (config.yaml, under mcp_servers):
@@ -197,6 +198,31 @@ Write unknown facts as "TODO: <question>" for the user to fill in.`,
   async ({ task, summary, steps }) => {
     try {
       return ok(describePlan(await call('/jobs/plan', { task, summary, steps })) + '\n\nWaiting for the user to approve it on Monday.')
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'recall_plans',
+  {
+    title: "Recall Monday's past plans",
+    description:
+      'Find plans that finished cleanly before for tasks like this one, with their steps. ' +
+      'Use it to shape a propose_plan, or to tell the user how a similar job was done last time.',
+    inputSchema: { task: z.string().min(1) },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ task }) => {
+    try {
+      const { plans } = await call(`/jobs/memory?q=${encodeURIComponent(task)}`)
+      if (!plans.length) return ok('No remembered plan is similar to that.')
+      return ok(
+        plans
+          .map((m) => `#${m.id} (${Math.round(m.score * 100)}% similar, reused ${m.uses}x): ${m.task}\n${JSON.stringify(m.steps)}`)
+          .join('\n\n'),
+      )
     } catch (err) {
       return fail(err)
     }
