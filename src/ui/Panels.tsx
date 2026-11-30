@@ -6,7 +6,7 @@ import { sanitisePanelHtml } from './sanitise'
 /**
  * Heads-up display panels.
  *
- * The markup inside each panel is written by MONDAY, not by this file — he
+ * The markup inside each panel is written by JARVIS, not by this file — he
  * composes the layout for whatever he's showing and picks how it arrives. What
  * lives here is the frame, the safety boundary, and the motion vocabulary.
  */

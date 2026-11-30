@@ -1,33 +1,18 @@
 /**
- * One command to run MONDAY: the bridge (brain) and the Vite dev server (face)
+ * One command to run JARVIS: the bridge (brain) and the Vite dev server (face)
  * together, so a student types `npm start` and nothing else.
  *
  * Two long-running processes normally mean two terminals. This launcher spawns
  * both as children, tags their output so you can tell them apart, and shuts
  * them down together on Ctrl-C — no extra dependency, just Node.
  *
- * Pass --writes to allow MONDAY to take real actions (drive the phone, the
+ * Pass --writes to allow JARVIS to take real actions (drive the phone, the
  * browser, send things): `npm start -- --writes`.
  */
 
 import { spawn } from 'node:child_process'
-import net from 'node:net'
 import process from 'node:process'
 import { cpSync, existsSync, mkdirSync } from 'node:fs'
-
-const BRIDGE_PORT = Number(process.env.MONDAY_BRIDGE_PORT ?? 8787)
-const BRIDGE_HOST = process.env.MONDAY_BRIDGE_HOST ?? '127.0.0.1'
-
-/** True when nothing is already listening on this host:port. */
-function portFree(port, host) {
-  return new Promise((resolve) => {
-    const probe = net.createServer()
-    probe.unref()
-    probe.once('error', (err) => resolve(err.code !== 'EADDRINUSE'))
-    probe.once('listening', () => probe.close(() => resolve(true)))
-    probe.listen(port, host)
-  })
-}
 
 /**
  * Put MediaPipe's WebAssembly where the page can actually load it.
@@ -120,27 +105,15 @@ process.on('SIGTERM', () => shutdown(0))
  * without widening what the bridge trusts by default.
  */
 const port = process.env.PORT
-const bridgeEnv = writes ? { MONDAY_ALLOW_WRITES: '1' } : {}
+const bridgeEnv = writes ? { JARVIS_ALLOW_WRITES: '1' } : {}
 if (port) {
-  bridgeEnv.MONDAY_ALLOWED_ORIGINS = `http://localhost:${port},http://127.0.0.1:${port}`
+  bridgeEnv.JARVIS_ALLOWED_ORIGINS = `http://localhost:${port},http://127.0.0.1:${port}`
   console.log(`  serving the face on port ${port}; the bridge will accept it.\n`)
 }
 
 vendorWasm()
 
-if (!(await portFree(BRIDGE_PORT, BRIDGE_HOST))) {
-  console.error(
-    `\n  Bridge port ${BRIDGE_PORT} on ${BRIDGE_HOST} is already in use.\n` +
-      '  Usually a previous npm start or `npm run bridge` is still running.\n\n' +
-      '  Windows — find and stop it:\n' +
-      `    netstat -ano | findstr :${BRIDGE_PORT}\n` +
-      '    taskkill /PID <pid> /F\n\n' +
-      '  Or use another port: set MONDAY_BRIDGE_PORT=8788 and VITE_BRIDGE_URL=ws://localhost:8788\n',
-  )
-  process.exit(1)
-}
-
-console.log('\nM.O.N.D.A.Y. starting — the brain and the face.\n')
+console.log('\nJ.A.R.V.I.S. starting — the brain and the face.\n')
 run('bridge', 'node', ['bridge/server.mjs'], '36', bridgeEnv)
 // npm is a shell script on most systems; call the vite binary directly so we do
 // not need shell:true (which would break the argument handling above).
@@ -148,5 +121,5 @@ run('face', process.execPath, ['node_modules/vite/bin/vite.js'], '35', {})
 
 console.log(
   '\nWhen it says the dev server is ready, open the URL it prints in Chrome,\n' +
-    'click INITIALISE, and say "Hey Monday". Ctrl-C stops everything.\n',
+    'click INITIALISE, and say "Hey Jarvis". Ctrl-C stops everything.\n',
 )

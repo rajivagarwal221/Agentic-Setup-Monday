@@ -5,10 +5,18 @@ import type { Drive } from './Scene'
 
 /**
  * A shell of points around the core. Each one drifts on its own orbit and gets
- * pushed outward by loudness, so the whole cloud expands when MONDAY speaks.
+ * pushed outward by loudness, so the whole cloud expands when JARVIS speaks.
  */
 
-const COUNT = 4000
+/* Thousands of discrete points clustered into a hollow spherical shell
+   around the core. The shell IS the sphere — no solid body underneath,
+   just particles making a ball. A thinner outer wisp fills the margin so
+   the swarm fades into the surrounding dark instead of ending at a seam. */
+const COUNT = 18000
+/* Approximate world-unit radius of the Core quad's visible sphere.
+   Matches Core.tsx's FIT=0.464 so the shell clings to the actual surface
+   (shrunk by 20% from the previous 2.1). */
+const SPHERE_R = 1.68
 
 const vertex = /* glsl */ `
   uniform float uTime;
@@ -34,16 +42,10 @@ const vertex = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
 
-    // Fade the far side so the cloud reads as volumetric, and thin it out
-    // toward the outer edge of the shell.
-    //
-    // The range is the actual geometry: the camera sits 6.2 out and the shell
-    // spans 1.9 to 4.5, so view depth runs from about -1.7 at the front to
-    // -10.7 at the back. The old window closed at -3.5, which put nine tenths
-    // of the cloud at alpha zero while still shading and rasterising every one
-    // of those points.
+    // Full-brightness floor so every particle on the near side blows out
+    // and catches the bloom. Outer halo drifters still taper off.
     vAlpha = smoothstep(-11.5, -2.5, mv.z)
-           * (0.30 + uLevel * 0.35)
+           * (1.4 + uLevel * 0.6)
            * (1.0 - aRadius * 0.55);
 
     // Perspective-correct sizing. The constant is tuned for the default 6-unit
@@ -58,14 +60,34 @@ const fragment = /* glsl */ `
   varying float vAlpha;
 
   void main() {
-    // Round, soft-edged points.
+    // Each particle is a tiny sun: a bright white-hot pinprick at the centre,
+    // a saturated hot ring just outside it, and a soft corona dissolving to
+    // the dark. Three layered falloffs, composed by mixing between a near-
+    // white highlight and the accent colour.
     vec2 d = gl_PointCoord - 0.5;
     float r = length(d);
     if (r > 0.5) discard;
-    float falloff = 1.0 - smoothstep(0.0, 0.5, r);
-    // The dust belongs to the orb: turning the reactor down and leaving its own
-    // atmosphere at full brightness reads as a bug, not as a dimmer.
-    gl_FragColor = vec4(uColor, vAlpha * falloff * uIntensity);
+
+    // Pinprick core — tight, but capped below the bloom threshold so the
+    // orange hue survives instead of washing to white.
+    float core = exp(-r * 42.0) * 1.1;
+    // Saturated mid ring — the body of the sun.
+    float body = exp(-r * 9.0) * 0.75;
+    // Soft corona — wide gaussian halo that fades into the dark.
+    float halo = exp(-pow(r * 3.5, 2.0)) * 0.5;
+
+    float v = (core + body + halo) * vAlpha * uIntensity;
+
+    // Blend from the accent hue in the halo to a hot PALE VIOLET at the
+    // core — each sun stays in the lavender family rather than blowing to
+    // white. The only white-hot point in the scene is the central heart.
+    vec3 hot = mix(uColor, vec3(0.86, 0.76, 1.0), clamp(core * 0.9, 0.0, 1.0));
+    vec3 col = mix(uColor, hot, clamp(core + body * 0.4, 0.0, 1.0));
+
+    // A gentle hard edge at the quad border so the corona does not read as a
+    // sharp disc when alpha stacks hit 1.
+    float edge = 1.0 - smoothstep(0.46, 0.5, r);
+    gl_FragColor = vec4(col * v, v * edge);
   }
 `
 
@@ -78,16 +100,30 @@ export function Particles({ drive }: { drive: Drive }) {
     const seeds = new Float32Array(COUNT)
     const radii = new Float32Array(COUNT)
     for (let i = 0; i < COUNT; i++) {
-      // Even distribution on a sphere, then jittered into a shell.
+      // Even distribution on a sphere.
       const u = Math.random() * 2 - 1
       const theta = Math.random() * Math.PI * 2
       const r = Math.sqrt(1 - u * u)
-      const radius = 1.9 + Math.pow(Math.random(), 2) * 2.6
+      /* 85% of the budget sits in a tight shell hugging the sphere radius,
+         with a narrow jitter in both directions — this is the ball itself.
+         The remaining 15% is a sparse halo drifting outward so the swarm
+         dissolves into the background rather than ending at a hard seam. */
+      const shell = i < COUNT * 0.85
+      let radius: number
+      if (shell) {
+        // Thin shell: ±8% around SPHERE_R, biased slightly to the surface.
+        const jitter = (Math.random() + Math.random() - 1) * 0.08
+        radius = SPHERE_R * (1 + jitter)
+      } else {
+        radius = SPHERE_R * (1.1 + Math.pow(Math.random(), 1.4) * 1.2)
+      }
       positions[i * 3] = Math.cos(theta) * r * radius
       positions[i * 3 + 1] = u * radius
       positions[i * 3 + 2] = Math.sin(theta) * r * radius
       seeds[i] = Math.random()
-      radii[i] = (radius - 1.9) / 2.6
+      // 0 for a shell particle, up to 1 for the furthest halo drifter —
+      // the fragment shader uses this to fade the outer ones further.
+      radii[i] = shell ? 0 : Math.min(1, (radius / SPHERE_R - 1.1) / 1.2)
     }
     return { positions, seeds, radii }
   }, [])
@@ -96,8 +132,10 @@ export function Particles({ drive }: { drive: Drive }) {
     () => ({
       uTime: { value: 0 },
       uLevel: { value: 0 },
-      uSize: { value: 3.4 },
-      uColor: { value: new THREE.Color('#ff9a3c') },
+      /* Large, bright lavender motes so every one of the 18 000 particles
+         reads as a distinct glowing point rather than background dust. */
+      uSize: { value: 3.6 },
+      uColor: { value: new THREE.Color('#dfd2ff') },
       uIntensity: { value: 1 },
     }),
     [],

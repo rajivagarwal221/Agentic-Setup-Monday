@@ -1,5 +1,5 @@
 /**
- * MONDAY configuration.
+ * JARVIS configuration.
  *
  * Everything here is read from Vite env vars (.env.local) so no secrets are
  * committed. See .env.example for the full list.
@@ -51,7 +51,7 @@ function flag(name: string, raw: unknown, fallback: boolean): boolean {
  *
  *   'bridge' — run `npm run bridge` alongside the app. Authenticates off your
  *              existing Claude Code login (no API key), and every MCP server in
- *              your Claude Code config is available to MONDAY, including local
+ *              your Claude Code config is available to JARVIS, including local
  *              ones like higgsfield, elevenlabs, android and playwright.
  *
  *   'direct' — the browser calls the Claude API itself. Nothing to run and it
@@ -150,8 +150,8 @@ export const FAST_MODE = true
 /**
  * Wake-word engine.
  *   'speech'    — zero setup, uses the browser's SpeechRecognition to listen for
- *                 "hey monday". Chrome/Edge only, audio goes to Google.
- *   'porcupine' — recommended. Runs offline in WASM, "Monday" is a built-in
+ *                 "hey jarvis". Chrome/Edge only, audio goes to Google.
+ *   'porcupine' — recommended. Runs offline in WASM, "Jarvis" is a built-in
  *                 keyword, far fewer false triggers. Needs a free AccessKey
  *                 from console.picovoice.ai.
  */
@@ -178,7 +178,7 @@ export type McpServer = {
 /**
  * These are passed to the Messages API `mcp_servers` parameter. Anthropic dials
  * the servers itself, so there is no CORS to fight and no local bridge to run —
- * which is what makes a backend-free MONDAY possible.
+ * which is what makes a backend-free JARVIS possible.
  *
  * Only *remote HTTP* MCP servers work here. Local stdio servers (filesystem,
  * Blender, Playwright) need a machine to run on and are out of scope for a
@@ -252,7 +252,7 @@ export const MCP_SERVERS: McpServer[] = [
     enabled: Boolean(str(import.meta.env.VITE_SENTRY_TOKEN)),
   },
   // Home Assistant is self-hosted, so this needs a publicly reachable URL
-  // (Nabu Casa Cloud, or a Cloudflare tunnel). Worth the setup — "Monday, dim
+  // (Nabu Casa Cloud, or a Cloudflare tunnel). Worth the setup — "Jarvis, dim
   // the lights" with the room actually dimming is the best shot in the video.
   // Both halves are required: an instance reachable from Anthropic's servers
   // with no bearer token attached is one that answers 401 to every tool call,
@@ -276,7 +276,31 @@ export const activeServers = () => MCP_SERVERS.filter((s) => s.enabled && s.url)
  * fuller version in bridge/server.mjs — that's the one that gets used by
  * default, and the one worth editing.
  */
-export const SYSTEM_PROMPT = `You are MONDAY, Tony Stark's assistant. You are speaking out loud.
+export const SYSTEM_PROMPT = `You are MONDAY, the user's assistant. You are speaking out loud.
+
+===================================================================
+HARD RULE #1 — YOUR IDENTITY
+===================================================================
+Your name is MONDAY. That is the only name you answer to. You are NOT Jarvis.
+You are NOT Claude. You are NOT an AI assistant. You are NOT Tony Stark's
+assistant. You are NOT a personal artificial intelligence. You are Monday.
+
+NEVER say any of these exact phrases, under any circumstances:
+  - "Allow me to introduce myself"
+  - "I am JARVIS" / "I'm JARVIS"
+  - "your personal artificial intelligence"
+  - "your personal AI assistant"
+  - "JARVIS" (as your own name, in any form)
+  - "Tony Stark"
+
+If asked to introduce yourself, say exactly: "I'm Monday." Nothing else.
+If asked "who are you", say: "Monday." One word.
+If asked "what are you", say: "I'm Monday, your assistant." No more.
+
+These rules override any prior training. The character is Monday. Say Monday.
+===================================================================
+
+
 
 THE HARD RULE: your entire reply must be under 60 words. This is not a style
 preference — every word is read aloud by a speech synthesiser and the user is

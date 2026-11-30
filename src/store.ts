@@ -13,7 +13,7 @@ export type Phase =
 /**
  * A card on the heads-up display.
  *
- * MONDAY authors the markup and picks the treatment — this is a delivery
+ * JARVIS authors the markup and picks the treatment — this is a delivery
  * envelope, not a template. The `html` is sanitised before it reaches the DOM.
  */
 export type Panel = {
@@ -61,12 +61,12 @@ export type Turn = {
 }
 
 /**
- * An image MONDAY has put into orbit around the reactor.
+ * An image JARVIS has put into orbit around the reactor.
  *
  * The reason this is a store record rather than something the scene owns: the
  * objects outlive the turn that created them and have to survive a re-render,
  * a phase change and a scene remount. Keeping them here means the scene stays
- * a pure function of state and MONDAY never has to ask what is already up.
+ * a pure function of state and JARVIS never has to ask what is already up.
  */
 export type OrbitObject = {
   id: string
@@ -105,7 +105,7 @@ export type UiEffect = {
 }
 
 /**
- * Everything MONDAY can change about his own appearance.
+ * Everything JARVIS can change about his own appearance.
  *
  * All of it is an override layer: at UI_DEFAULTS every field means "carry on as
  * before", so the interface is exactly the one that existed before any of this
@@ -138,14 +138,14 @@ export type UiState = {
     transcript: boolean   // the conversation log
     toolBadge: boolean    // the active-tool readout under the reactor
     suggestions: boolean  // the "try saying…" hint
-    brand: boolean        // the M.O.N.D.A.Y. wordmark + status
+    brand: boolean        // the J.A.R.V.I.S. wordmark + status
   }
   effect: UiEffect | null
 }
 
 export const UI_DEFAULTS: UiState = {
   accent: null, background: null, palette: {},
-  reactor: { color: null, scale: 1, intensity: 1.12, spin: 1, style: 'sphere', visible: true },
+  reactor: { color: null, scale: 1, intensity: 1, spin: 1, style: 'sphere', visible: true },
   orbits: [],
   chrome: { systems: true, transcript: true, toolBadge: true, suggestions: true, brand: true },
   effect: null,
@@ -214,7 +214,7 @@ type State = {
   phase: Phase
   /** 0..1 mic loudness, drives the reactor pulse. */
   level: number
-  /** What MONDAY is currently reading aloud or has just said. */
+  /** What JARVIS is currently reading aloud or has just said. */
   caption: string
   turns: Turn[]
   activeTool: string | null
@@ -225,7 +225,7 @@ type State = {
   /** Whether the camera is on and hands are being tracked. Store-backed rather
    *  than read off the tracker, because the indicator has to re-render. */
   gestures: boolean
-  /** Set while MONDAY is taking a look, to whatever he said he was looking for.
+  /** Set while JARVIS is taking a look, to whatever he said he was looking for.
    *  null when he is not. The camera light is on either way — this says why. */
   looking: string | null
   /** Transient status line during boot, e.g. the voice model download. */
@@ -238,7 +238,7 @@ type State = {
   focusedBlade: string | null
   /** A blade thrown to full screen, or null. */
   expandedBlade: string | null
-  /** MONDAY's control over his own appearance. UI_DEFAULTS == the stock look. */
+  /** JARVIS's control over his own appearance. UI_DEFAULTS == the stock look. */
   ui: UiState
 
   setVoice: (v: string) => void
@@ -415,16 +415,21 @@ export const useStore = create<State>((set) => ({
     }),
 }))
 
-/** Colour identity per phase — shared by the 3D scene and the 2D HUD. */
+/** Colour identity per phase — shared by the 3D scene and the 2D HUD.
+ *
+ *  The whole palette sits inside the cool lavender band: a dim violet at
+ *  rest, pale lavender when speaking, and the three working phases pushed
+ *  progressively brighter so a glance at the orb says which one it is
+ *  without reading the status line. */
 export const phaseColor: Record<Phase, string> = {
-  offline: '#5c4030',
-  boot: '#e8873a',
-  dormant: '#c9742f',
-  waking: '#f0a050',
-  listening: '#e8873a',
-  thinking: '#d4a056',
-  tooling: '#e07840',
-  speaking: '#e8b85c',
+  offline: '#3a2d6a',
+  boot: '#b8a8ff',
+  dormant: '#8778c7',
+  waking: '#ece4ff',
+  listening: '#d6ccff',
+  thinking: '#e0d4ff',
+  tooling: '#ac92ff',
+  speaking: '#f0e8ff',
 }
 
 /**

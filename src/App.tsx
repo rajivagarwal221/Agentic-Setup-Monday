@@ -62,9 +62,10 @@ const newId = () =>
   `id${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
 
 /** The same mishearings voice.ts accepts for the wake word — otherwise a turn
- *  that woke him as "travis" gets that word sent on to the model as a question. */
-const NAME = '(?:monday|travis|mondays|munday|mandy)'
-/** A bare vocative — "Monday", "hey monday" — with nothing asked. */
+ *  that woke him as "mondae" or "mandy" gets that word sent on to the model
+ *  as a question. */
+const NAME = '(?:monday|mondae|mondai|mondi|munday|mundi|mandy|monty|mondey|monda)'
+/** A bare vocative — "Monday", "hey Monday" — with nothing asked. */
 const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}[\\s,.!?]*$`, 'i')
 /** A leading vocative on a real command: "Monday, what's the weather". */
 const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}\\b[\\s,.:!?-]*`, 'i')
@@ -243,7 +244,7 @@ export default function App() {
     store.getState().setError(null)
     sfx.play('wake')
 
-    // "Monday, what's happening in AI this week" in one breath. Waiting for a
+    // "Jarvis, what's happening in AI this week" in one breath. Waiting for a
     // greeting he didn't need is the most common way an assistant wastes time.
     if (trailing) {
       void respond(trailing)
@@ -294,7 +295,7 @@ export default function App() {
     if (phase === 'offline' || phase === 'boot' || phase === 'dormant') return
 
     // People keep using his name as a vocative once they're already talking to
-    // him. Strip it rather than sending "monday" to the model as a question.
+    // him. Strip it rather than sending "jarvis" to the model as a question.
     if (BARE_NAME.test(text)) {
       listen(AWAIT_SPEECH_MS)
       return
@@ -366,7 +367,7 @@ export default function App() {
     watchBlades((blade) => store.getState().pushBlade(blade))
 
     /**
-     * MONDAY asking to see something.
+     * JARVIS asking to see something.
      *
      * Announced on screen for as long as it takes, with whatever he said he was
      * looking for. The camera's own light is on too, but a hardware light that
@@ -421,7 +422,7 @@ export default function App() {
       }
     })
 
-    // The interface is MONDAY's to drive. These arrive out of band, pushed
+    // The interface is JARVIS's to drive. These arrive out of band, pushed
     // mid-turn the way panels are, so a command can retint the reactor or put
     // something into orbit while he is still speaking the sentence about it.
     watchUi((op, args) => {
@@ -470,8 +471,8 @@ export default function App() {
     }
 
     // Pull the neural voice down during the boot sequence so the first
-    // "Hey Monday" isn't waiting on an 86MB download. Deliberately not awaited
-    // — if it's slow, MONDAY comes up on the system voice and swaps over the
+    // "Hey Jarvis" isn't waiting on an 86MB download. Deliberately not awaited
+    // — if it's slow, JARVIS comes up on the system voice and swaps over the
     // moment the model is ready.
     if (TTS_ENGINE === 'kokoro') {
       void kokoro.load()
@@ -487,11 +488,9 @@ export default function App() {
       }, 200)
     }
 
-    // Long enough for the four-beat start-up sequence in Boot.tsx to play —
-    // status bar, rings, suit schematic, reactor power-up — before the live
-    // interface takes over. Kept a touch under the boot cue so the music is
-    // still rising as the reactor lands.
-    await new Promise((r) => setTimeout(r, 9200)) // boot sequence
+    // Minimal boot — 4 seconds of just the MONDAY wordmark fading up, then
+    // the live interface takes over.
+    await new Promise((r) => setTimeout(r, 4000)) // boot sequence
     await warming
     store.getState().setConnected(connectedLabels())
 
@@ -567,7 +566,7 @@ export default function App() {
 
     const pump = () => {
       const st = store.getState()
-      // While speaking, follow MONDAY's own output rather than the mic, so the
+      // While speaking, follow JARVIS's own output rather than the mic, so the
       // orb lip-syncs instead of reacting to room noise.
       const lvl =
         st.phase === 'speaking' && speaker.current

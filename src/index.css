@@ -1,30 +1,25 @@
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@300;400;600&family=JetBrains+Mono:wght@300;400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400&display=swap');
 
 :root {
-  --interface: #e8873a;
+  /* The interface lavender. A soft violet drawn from the pale-purple end of
+     the spectrum, with a hot white centre that still carries all the heat.
+     `--accent` is re-declared per phase and per panel; this one stays put
+     and is what anything neutral pins itself to. */
+  --interface: #d6ccff;
   --accent: var(--interface);
-  --bg: #060504;
-  --fg: #f5f0e8;
-  --fg-muted: color-mix(in srgb, var(--fg) 55%, transparent);
-  --border: color-mix(in srgb, var(--accent) 22%, transparent);
-  --surface: color-mix(in srgb, var(--fg) 4%, rgba(8, 6, 4, 0.92));
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --hud-pad: clamp(var(--space-4), 4vw, var(--space-6));
-  --hud-header-y: max(var(--space-4), env(safe-area-inset-top, 0px));
-  --hud-dock-y: max(var(--space-4), env(safe-area-inset-bottom, 0px));
-  --text-xs: 0.6875rem;
-  --text-sm: 0.8125rem;
-  --text-base: 0.9375rem;
-  --text-lg: 1.0625rem;
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  font-family: 'Chakra Petch', system-ui, sans-serif;
+  --bg: #0a0820;
+
+  /* A small four-step rhythm. Everything in the HUD — rail insets, header
+     padding, footer drop — pins itself to one of these so a tweak to one
+     surface does not drift away from the rest. */
+  --gap-xs: 8px;
+  --gap-sm: 14px;
+  --gap-md: 22px;
+  --gap-lg: 36px;
+  --hud-inset: clamp(28px, 6vw, 84px);
+  --hud-top: clamp(28px, 4vh, 44px);
+
+  font-family: 'Rajdhani', system-ui, sans-serif;
   color-scheme: dark;
 }
 
@@ -41,14 +36,24 @@ body,
   overflow: hidden;
 }
 
-/* Soft vignette — keeps focus on the center without scanline noise. */
+/* Faint scanlines + radial falloff so the 3D never sits on flat black.
+   The scanline tint matches the interface lavender; the radial darkens the
+   corners into a deep violet shadow rather than pure black. */
 body::after {
   content: '';
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 5;
-  background: radial-gradient(ellipse at 50% 42%, transparent 22%, rgba(0, 0, 0, 0.62) 100%);
+  background:
+    radial-gradient(ellipse at center, transparent 30%, rgba(10, 8, 32, 0.55) 100%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(214, 204, 255, 0.04) 0px,
+      rgba(214, 204, 255, 0.04) 1px,
+      transparent 1px,
+      transparent 3px
+    );
 }
 
 .scene {
@@ -65,67 +70,60 @@ body::after {
   z-index: 4;
   pointer-events: none;
   color: var(--accent);
-  transition: color 480ms var(--ease-out);
-  font-size: var(--text-sm);
+  transition: color 600ms ease;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 11px;
 }
 
+/* Reticles pinned to the viewport corners. The width and inset use the same
+   HUD scale as everything else, so they stay in rhythm with the header and
+   the rails at every breakpoint. */
 .corner {
   position: absolute;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--border);
-  opacity: 0.35;
+  width: 40px;
+  height: 40px;
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
+  opacity: 0.75;
 }
-.corner-tl { top: var(--hud-pad); left: var(--hud-pad); border-right: 0; border-bottom: 0; }
-.corner-tr { top: var(--hud-pad); right: var(--hud-pad); border-left: 0; border-bottom: 0; }
-.corner-bl { bottom: var(--hud-dock-y); left: var(--hud-pad); border-right: 0; border-top: 0; }
-.corner-br { bottom: var(--hud-dock-y); right: var(--hud-pad); border-left: 0; border-top: 0; }
+.corner-tl { top: var(--gap-md); left: var(--gap-md); border-right: 0; border-bottom: 0; }
+.corner-tr { top: var(--gap-md); right: var(--gap-md); border-left: 0; border-bottom: 0; }
+.corner-bl { bottom: var(--gap-md); left: var(--gap-md); border-right: 0; border-top: 0; }
+.corner-br { bottom: var(--gap-md); right: var(--gap-md); border-left: 0; border-top: 0; }
 
 .hud-top {
   position: absolute;
-  top: calc(var(--hud-header-y) + var(--space-2));
+  top: var(--hud-top);
   left: 0;
   right: 0;
-  z-index: 8;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-4);
-  padding: 0 calc(var(--hud-pad) + var(--space-6));
-}
-
-.brand {
-  min-width: 0;
-  max-width: min(46vw, 360px);
+  padding: 0 var(--hud-inset);
+  gap: var(--gap-md);
 }
 
 .brand-mark {
   display: block;
-  font-size: var(--text-lg);
+  font-size: 19px;
   font-weight: 600;
-  letter-spacing: 0.22em;
-  text-transform: uppercase;
-  color: var(--fg);
-  text-shadow: 0 0 20px color-mix(in srgb, var(--accent) 35%, transparent);
+  letter-spacing: 0.42em;
+  text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 .brand-sub {
   display: block;
-  margin-top: var(--space-1);
-  font-size: var(--text-xs);
-  letter-spacing: 0.02em;
-  text-transform: none;
-  color: var(--fg-muted);
+  margin-top: 5px;
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  opacity: 0.42;
 }
 
 .status {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2) var(--space-3);
-  font-size: var(--text-xs);
-  text-transform: none;
+  gap: 10px;
+  font-size: 10px;
   /* The header is space-between, so with the wordmark hidden the status line
      would slide to the left edge on its own. Claiming the free space keeps it
      pinned right whether or not the brand is there — and with both present it
@@ -133,27 +131,13 @@ body::after {
   margin-left: auto;
 }
 
-.status-text {
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--fg) 92%, var(--accent));
-}
-
-.status-meta {
-  font-size: 0.625rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
-}
-
 .dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent);
-  animation: pulse 2.2s ease-in-out infinite;
+  box-shadow: 0 0 12px var(--accent);
+  animation: pulse 1.8s ease-in-out infinite;
 }
 
 @keyframes pulse {
@@ -169,31 +153,19 @@ body::after {
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
   font-size: 10px;
-}
-.rail-left { left: calc(var(--hud-pad) + var(--space-6)); }
-.rail-right { right: calc(var(--hud-pad) + var(--space-6)); align-items: flex-end; }
-
-.rail-files {
-  font-family: 'JetBrains Mono', monospace;
-  letter-spacing: 0.02em;
-  text-transform: none;
-  font-size: var(--text-xs);
-  max-height: min(50vh, 440px);
+  max-height: 60vh;
   overflow: hidden;
-  mask-image: linear-gradient(transparent, #000 4%, #000 90%, transparent);
 }
-.rail-files .rail-item { opacity: 0.78; gap: var(--space-2); }
-.rail-files .rail-title { margin-bottom: var(--space-2); }
+.rail-left { left: var(--hud-inset); }
+.rail-right { right: var(--hud-inset); align-items: flex-end; }
 
 .rail-title {
-  font-size: 0.625rem;
-  font-weight: 500;
-  opacity: 0.45;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  margin-bottom: var(--space-1);
+  font-size: 8px;
+  opacity: 0.4;
+  letter-spacing: 0.34em;
+  margin-bottom: 4px;
 }
 
 .rail-item {
@@ -238,18 +210,23 @@ body::after {
    of it — no box, no backdrop, just light. */
 .tool-badge {
   position: absolute;
-  top: calc(var(--hud-header-y) + 52px);
+  /* Pinned near the top, in its own band with the rest of the status chrome.
+     The centring (x: -50%) is a framer motion prop in Hud.tsx, not here —
+     framer writes `transform` inline on an animated element and would overwrite
+     anything declared in CSS. */
+  top: 74px;
   left: 50%;
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: var(--space-3);
+  gap: 14px;
   white-space: nowrap;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
-  box-shadow: none;
+  padding: 7px 16px 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 9%, rgba(2, 10, 12, 0.55));
+  backdrop-filter: blur(5px);
+  box-shadow: 0 0 30px color-mix(in srgb, var(--accent) 22%, transparent);
   /* Above the panels and the log so a long tool name reads cleanly, but it is a
      thin chip that never enters the transcript's space to begin with. */
   z-index: 6;
@@ -268,18 +245,21 @@ body::after {
 }
 
 .tool-name {
-  font-size: var(--text-sm);
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: none;
-  max-width: min(52vw, 520px);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  /* Bounded so a long name truncates rather than stretching the chip off-frame. */
+  max-width: min(52vw, 620px);
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--fg);
+  color: #f2fbff;
+  text-shadow: 0 0 24px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 @media (max-width: 1100px) {
-  .tool-name { max-width: 56vw; }
+  .tool-name { font-size: 12px; letter-spacing: 0.18em; max-width: 60vw; }
+  .tool-badge { top: 60px; }
 }
 
 .spinner {
@@ -295,106 +275,89 @@ body::after {
   to { transform: rotate(360deg); }
 }
 
-/* Bottom dock — single stack, no competing absolute bottoms */
-
-.hud-dock {
-  position: absolute;
-  left: 50%;
-  bottom: var(--hud-dock-y);
-  transform: translateX(-50%);
-  z-index: 6;
-  width: min(720px, calc(100vw - var(--hud-pad) * 2));
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-3);
-  pointer-events: none;
-}
+/* Conversation log */
 
 .log {
+  position: absolute;
+  left: 50%;
+  bottom: 132px;
+  transform: translateX(-50%);
+  width: min(760px, 68vw);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  text-align: left;
+  gap: 12px;
+  text-transform: none;
+  letter-spacing: 0.01em;
 }
 
 .log-line {
   display: flex;
-  gap: var(--space-3);
+  gap: 14px;
   align-items: baseline;
-  font-size: var(--text-base);
-  line-height: 1.5;
-  letter-spacing: 0.01em;
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 .log-who {
-  flex: 0 0 4.5rem;
-  font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.06em;
+  flex: 0 0 54px;
+  font-size: 8px;
+  letter-spacing: 0.26em;
   text-transform: uppercase;
-  color: var(--fg-muted);
-  padding-top: 2px;
+  opacity: 0.45;
+  padding-top: 3px;
 }
 
-.log-user .log-text { color: var(--fg-muted); }
-.log-monday .log-text {
-  color: var(--fg);
+.log-user .log-text { opacity: 0.52; }
+.log-jarvis .log-text {
+  color: #eaf9ff;
+  text-shadow: 0 0 26px color-mix(in srgb, var(--accent) 45%, transparent);
 }
+
+/* Live partial transcript while listening */
 
 .caption {
-  margin: 0;
-  font-size: var(--text-lg);
-  line-height: 1.45;
-  color: var(--fg);
+  position: absolute;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  font-size: 16px;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: #fff;
+  opacity: 0.85;
+  max-width: 66vw;
   text-align: center;
-  max-width: 100%;
 }
 
 .error {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #ffb4b4;
-  font-size: var(--text-xs);
-  line-height: 1.45;
+  position: absolute;
+  left: 50%;
+  bottom: 52px;
+  transform: translateX(-50%);
+  color: #ff6b6b;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0.04em;
+  max-width: 70vw;
   text-align: center;
-  max-height: 5.5rem;
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .hud-bottom {
+  position: absolute;
+  bottom: 44px;
+  left: 0;
+  right: 0;
   text-align: center;
-  font-size: var(--text-xs);
-  color: var(--fg-muted);
-  letter-spacing: 0.02em;
-  padding-top: var(--space-1);
+  font-size: 9px;
+  opacity: 0.38;
+  letter-spacing: 0.2em;
 }
-
-.hint {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-2) var(--space-4);
-}
-
-.hint strong {
-  font-weight: 600;
-  color: color-mix(in srgb, var(--fg) 85%, var(--accent));
-}
-
-.hint-secondary { opacity: 0.72; }
 
 kbd {
   font-family: 'JetBrains Mono', monospace;
-  font-size: inherit;
-  font-weight: 500;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
+  border: 1px solid currentColor;
+  padding: 1px 5px;
+  font-size: 9px;
 }
 
 /* ----------------------------------------------------------------- panels */
@@ -447,22 +410,31 @@ kbd {
    itself amber, then violet, then green as the phase moves underneath it —
    while every explicitly accented panel holds still. A panel is a record of a
    moment; it should stop changing colour once it has landed. */
+/* Every accent sits inside the cool lavender band so a panel never fights
+   the reactor. Legacy keys retained — the model addresses them by name —
+   but hues are retuned to shades of violet. */
 .panel-default { --accent: var(--interface); }
-.panel-amber  { --accent: #ffb547; }
-.panel-violet { --accent: #c77dff; }
-.panel-green  { --accent: #5affc8; }
-.panel-red    { --accent: #ff6b6b; }
+.panel-amber  { --accent: #e8dcff; }
+.panel-violet { --accent: #d6ccff; }
+.panel-green  { --accent: #c4defb; }
+.panel-red    { --accent: #ffa0bc; }
 
 .panel {
   position: relative;
   width: 100%;
+  /* Bounded so a stray image or a run of markup can't balloon into a
+     screen-height rectangle. */
   max-height: 46vh;
   overflow: hidden;
-  padding: var(--space-4);
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
+  padding: 14px 16px;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--accent) 9%, transparent),
+    color-mix(in srgb, var(--accent) 3%, transparent)
+  );
+  backdrop-filter: blur(7px);
   transform-origin: top center;
+  overflow: hidden;
 }
 
 /* Bracket corners rather than a full border — instrument markings, not boxes. */
@@ -510,7 +482,7 @@ kbd {
   opacity: 0.62;
 }
 
-/* The design system MONDAY composes with. These class names live in three
+/* The design system JARVIS composes with. These class names live in three
    places and all three have to agree: here, in ALLOWED_CLASSES in
    src/ui/Panels.tsx — anything absent from that set is stripped before it
    reaches the DOM — and in the `display` tool description in
@@ -596,7 +568,7 @@ kbd {
 .hud-label {
   font-size: 12.5px;
   line-height: 1.35;
-  color: #ffe8cc;
+  color: #e8f8ff;
   /* Two lines then clip — a HUD row, not a paragraph. */
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -643,7 +615,7 @@ kbd {
 
 /* Web media -----------------------------------------------------------------
 
-   Everything below shows something MONDAY found rather than something he made:
+   Everything below shows something JARVIS found rather than something he made:
    image-search thumbnails, a clip, a YouTube result. It is loaded through the
    bridge proxy (see rewriteMedia in src/ui/Panels.tsx), so as far as the page
    is concerned it all comes from localhost.
@@ -758,7 +730,7 @@ kbd {
   font-family: 'JetBrains Mono', monospace;
   font-size: 40px;
   line-height: 1;
-  color: #fff0d8;
+  color: #eafaff;
   text-shadow: 0 0 30px color-mix(in srgb, var(--accent) 65%, transparent);
 }
 
@@ -776,7 +748,7 @@ kbd {
   font-size: 12px;
   line-height: 1.55;
   opacity: 0.8;
-  color: #ffe8d0;
+  color: #dff4ff;
 }
 
 .hud-grid {
@@ -823,31 +795,68 @@ kbd {
   .panels-left { left: 40px; width: 260px; top: 32%; }
 }
 
+/* ------------------------------------------------------------- responsive */
+
+/* Phones: strip to the essentials — no side rails, a smaller reactor margin,
+   and a transcript that uses the full readable measure. Everything else keeps
+   the same hierarchy; nothing is hidden that would leave the user guessing
+   what state JARVIS is in. */
+@media (max-width: 720px) {
+  :root {
+    --hud-inset: 20px;
+    --hud-top: 22px;
+  }
+  .brand-mark { font-size: 15px; letter-spacing: 0.32em; }
+  .brand-sub { display: none; }
+  .corner { width: 28px; height: 28px; }
+  .rail-left { display: none; }
+  .rail-right .rail-title,
+  .rail-right .rail-item { display: none; }
+  .meter { height: 56px; }
+  .log {
+    left: 16px;
+    right: 16px;
+    bottom: 110px;
+    width: auto;
+    transform: none;
+  }
+  .log-line { font-size: 13px; }
+  .caption { font-size: 14px; max-width: 86vw; bottom: 72px; }
+  .hud-bottom { bottom: 22px; font-size: 8px; letter-spacing: 0.14em; }
+  /* The voice indicator is the longest fragment in the footer and the first
+     thing to push the hints onto two lines. Dropping it on phones leaves the
+     essential wake/talk/hands hints readable. */
+  .hud-bottom .hint > kbd:last-of-type,
+  .hud-bottom .hint > kbd:last-of-type ~ * { display: none; }
+  .tool-badge { max-width: 88vw; }
+  .tool-name { font-size: 11px; max-width: 60vw; }
+  .error { bottom: 68px; font-size: 11px; }
+}
+
 /* ------------------------------------------------------------ suggestions */
 
 .suggest {
+  position: absolute;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
   display: flex;
   align-items: baseline;
-  justify-content: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  gap: 14px;
+  white-space: nowrap;
 }
 
 .suggest-lead {
-  font-size: var(--text-xs);
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
+  font-size: 8px;
+  letter-spacing: 0.34em;
+  opacity: 0.3;
 }
 
 .suggest-text {
-  font-size: var(--text-sm);
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--fg) 72%, var(--accent));
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  opacity: 0.45;
 }
 
 /* --------------------------------------------------------------- ignition */
@@ -858,19 +867,19 @@ kbd {
   z-index: 7;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at center, #1a0c06 0%, #070504 70%);
+  background: radial-gradient(ellipse at center, #15102a 0%, #080715 70%);
   border: 0;
   cursor: pointer;
   font-family: inherit;
-  color: #ffb34a;
+  color: #c9bdff;
 }
 
 .ignition-ring {
   position: absolute;
   width: 240px;
   height: 240px;
-  border: 1px solid rgba(255, 154, 60, 0.28);
-  border-top-color: rgba(255, 200, 90, 0.95);
+  border: 1px solid rgba(184, 168, 255, 0.28);
+  border-top-color: rgba(220, 210, 255, 0.95);
   border-radius: 50%;
 }
 
@@ -885,7 +894,7 @@ kbd {
   font-size: 15px;
   letter-spacing: 0.52em;
   text-indent: 0.52em; /* balance the trailing letter-space */
-  text-shadow: 0 0 30px rgba(255, 154, 60, 0.75);
+  text-shadow: 0 0 30px rgba(200, 185, 255, 0.78);
 }
 
 .ignition-sub {
@@ -896,12 +905,7 @@ kbd {
 }
 
 .ignition:hover .ignition-word {
-  text-shadow: 0 0 44px rgba(255, 180, 80, 1);
-}
-
-.ignition:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 80%, white);
-  outline-offset: 4px;
+  text-shadow: 0 0 44px rgba(220, 210, 255, 1);
 }
 
 /* ------------------------------------------------------------------- boot */
@@ -913,6 +917,57 @@ kbd {
   background: var(--bg);
   color: var(--accent);
   overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+/* -- name-only boot ------------------------------------------------------ */
+
+.boot-name-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0 clamp(24px, 6vw, 64px);
+}
+
+.boot-name-text {
+  font-family: 'Rajdhani', 'JetBrains Mono', monospace;
+  font-size: clamp(22px, 4vw, 44px);
+  font-weight: 600;
+  color: color-mix(in srgb, var(--accent) 92%, white);
+  text-shadow:
+    0 0 24px color-mix(in srgb, var(--accent) 70%, transparent),
+    0 0 56px color-mix(in srgb, var(--accent) 35%, transparent);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.boot-letter-group {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.boot-letter {
+  display: inline-block;
+  will-change: transform, opacity, filter;
+}
+
+.boot-dot {
+  display: inline-block;
+  margin: 0 0.18em 0 0.08em;
+  opacity: 0.75;
+  color: color-mix(in srgb, var(--accent) 80%, white);
+  will-change: transform, opacity;
+}
+
+.boot-progress {
+  margin-top: 22px;
+  height: 1px;
+  width: min(280px, 40vw);
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
+  transform-origin: left;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
 /* -- beat 1: the status bar -------------------------------------------- */
@@ -1037,7 +1092,7 @@ kbd {
   stroke: color-mix(in srgb, var(--accent) 30%, transparent);
   stroke-width: 8;
 }
-.boot-r-on { stroke: #fff4e0; filter: drop-shadow(0 0 8px var(--accent)); }
+.boot-r-on { stroke: #dffbff; filter: drop-shadow(0 0 8px var(--accent)); }
 .boot-r-ring {
   fill: none;
   stroke: var(--accent);
@@ -1047,13 +1102,13 @@ kbd {
 .boot-r-ring-in { stroke-width: 1.5; opacity: calc(0.2 + var(--glow) * 0.5); }
 .boot-r-tri {
   fill: color-mix(in srgb, var(--accent) calc(var(--glow) * 45%), transparent);
-  stroke: #fff4e0;
+  stroke: #eafcff;
   stroke-width: 3;
   stroke-linejoin: round;
   filter: drop-shadow(0 0 calc(var(--glow) * 26px) var(--accent));
 }
 .boot-r-tri-in {
-  fill: color-mix(in srgb, #fff4e0 calc(var(--glow) * 60%), transparent);
+  fill: color-mix(in srgb, #eafcff calc(var(--glow) * 60%), transparent);
   stroke: none;
 }
 .boot-r-v {
@@ -1065,24 +1120,9 @@ kbd {
   opacity: var(--glow);
 }
 
-@media (max-width: 1024px) {
-  .hud-top { padding: 0 var(--hud-pad); }
-  .rail-right { display: none; }
-}
-
-@media (max-width: 768px) {
-  .corner { display: none; }
-  .rail-left { display: none; }
-  .instruments { opacity: 0.55; }
-  .brand-mark { font-size: var(--text-base); letter-spacing: 0.14em; }
-  .hint-secondary { display: none; }
-  .tool-badge { top: calc(var(--hud-header-y) + 46px); max-width: calc(100vw - 32px); }
-}
-
-@media (max-width: 480px) {
-  .hud-dock { width: calc(100vw - var(--hud-pad) * 2); }
-  .log-line { flex-direction: column; gap: var(--space-1); }
-  .log-who { flex: none; }
+@media (max-width: 900px) {
+  :root { --hud-inset: 32px; }
+  .log { width: 84vw; }
 }
 
 /* ---------------------------------------------------------------------------
@@ -1103,13 +1143,14 @@ kbd {
   display: grid;
   place-items: center;
   pointer-events: none;
+  /* The reactor sits slightly above centre, matching the 3D camera. */
   transform: translateY(-2vh);
-  opacity: 0.42;
 }
 
 .instruments svg {
-  width: min(72vmin, 680px);
-  height: min(72vmin, 680px);
+  /* Tied to the smaller axis so the assembly stays circular and never crops. */
+  width: min(82vmin, 820px);
+  height: min(82vmin, 820px);
   overflow: visible;
 }
 
@@ -1224,7 +1265,7 @@ kbd {
 /* ---------------------------------------------------------------------------
    Decoding text
 
-   MONDAY's half of the transcript resolves out of noise instead of simply
+   JARVIS's half of the transcript resolves out of noise instead of simply
    appearing. Two spans do the work: the ghost is the live scramble, the veil
    is the text that has not been reached yet — present in the DOM, and so in
    the accessibility tree and in the line wrapping, but not painted. Reserving
@@ -1233,10 +1274,13 @@ kbd {
    --------------------------------------------------------------------------- */
 
 .decode-ghost {
+  /* Monospace on purpose: the noise should read as a readout rather than as a
+     word that has been mistyped. */
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.94em;
+  font-size: 0.92em;
   color: var(--accent);
-  opacity: 0.55;
+  opacity: 0.62;
+  text-shadow: 0 0 16px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 .decode-veil {
@@ -1337,7 +1381,7 @@ kbd {
   font-size: 10px;
   letter-spacing: 0.3em;
   text-transform: uppercase;
-  color: #fff0e0;
+  color: #e6f9ff;
   text-shadow:
     0 0 18px var(--accent),
     0 0 44px color-mix(in srgb, var(--accent) 55%, transparent);
@@ -1564,10 +1608,10 @@ kbd {
   max-height: calc(100vh - 2rem);
   overflow-y: auto;
   padding: 0.75rem 0.9rem;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  font-family: 'JetBrains Mono', monospace;
+  background: rgba(2, 10, 12, 0.94);
+  border: 1px solid var(--accent, #19d8d2);
+  border-radius: 2px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 0.72rem;
   line-height: 1.6;
   color: #cfe6e3;
@@ -1639,16 +1683,25 @@ kbd {
   flex-direction: column;
   overflow: hidden;
   padding: 0;
-  background: transparent;
-  border: 0;
-  backdrop-filter: none;
-  box-shadow: none;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--accent) 11%, rgba(4, 12, 18, 0.94)),
+    color-mix(in srgb, var(--accent) 4%, rgba(2, 8, 12, 0.96))
+  );
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.62),
+    0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent) inset;
   transform-origin: center center;
 }
 
 /* Only the front blade gets the accent glow; the ones behind read as paper. */
 .bl-front {
-  box-shadow: none;
+  box-shadow:
+    0 26px 80px rgba(0, 0, 0, 0.7),
+    0 0 34px -10px color-mix(in srgb, var(--accent) 46%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent) inset;
 }
 
 /* Sizes are about how the content is meant to be consumed.
@@ -1666,8 +1719,8 @@ kbd {
   align-items: center;
   gap: 10px;
   padding: 9px 12px 9px 14px;
-  border-bottom: 0;
-  background: transparent;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
 .bl-title {
@@ -1691,25 +1744,19 @@ kbd {
 .bl-btn {
   pointer-events: auto;
   appearance: none;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
   background: transparent;
   color: color-mix(in srgb, var(--accent) 80%, white);
   font: inherit;
   font-size: 11px;
   line-height: 1;
-  padding: 5px 8px;
+  padding: 4px 7px;
   cursor: pointer;
-  transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out);
-}
-
-.bl-btn:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 65%, white);
-  outline-offset: 1px;
+  transition: background 160ms ease, border-color 160ms ease;
 }
 .bl-btn:hover {
-  color: var(--fg);
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 46%, transparent);
 }
 
 .bl-body {
@@ -1860,9 +1907,9 @@ kbd {
   font-size: 9px;
   letter-spacing: 0.18em;
   color: color-mix(in srgb, var(--accent) 90%, white);
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, rgba(2, 8, 12, 0.8));
+  backdrop-filter: blur(8px);
   pointer-events: none;
 }
 .hands-live::before {
@@ -1888,9 +1935,9 @@ kbd {
   z-index: 96;
   min-width: 210px;
   padding: 11px 13px 9px;
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, rgba(2, 8, 12, 0.86));
+  backdrop-filter: blur(10px);
   pointer-events: none;
   text-transform: none;
   letter-spacing: normal;
@@ -1961,4 +2008,984 @@ kbd {
   object-fit: cover;
   transform: scaleX(-1);
   background: #000;
+}
+
+/* ---------------------------------------------------------------------------
+   New HUD (reference frame)
+
+   The layout below is a ground-up rewrite to match the JARVIS reference
+   frame: a header strip across the top, a long vertical modules menu down
+   the left, a compact control box pinned to the bottom-left, and a wide
+   information feed centred along the bottom. The orb sits underneath and
+   lines up with the centre of the viewport; nothing in the HUD covers it.
+
+   All of the old `.hud-top` / `.corner` / `.rail` / `.meter` / `.log` /
+   `.tool-badge` / `.hud-bottom` CSS above is kept for the Boot sequence
+   and Blades, which reuse some of it; the new HUD markup uses only the
+   `.h-*` classes below, so there is no fight between the two layers.
+   --------------------------------------------------------------------------- */
+
+/* -- header strip --------------------------------------------------------- */
+
+.h-top {
+  position: absolute;
+  top: var(--hud-top);
+  left: 0;
+  right: 0;
+  padding: 0 var(--hud-inset);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  z-index: 5;
+}
+
+.h-mark {
+  display: block;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.46em;
+  color: color-mix(in srgb, var(--accent) 92%, white);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.h-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  opacity: 0.38;
+}
+
+.h-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  opacity: 0.85;
+  margin-top: 6px;
+  white-space: nowrap;
+}
+
+.h-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  animation: h-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes h-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.35; transform: scale(0.72); }
+}
+
+/* -- long left menu ------------------------------------------------------- */
+
+.h-menu {
+  position: absolute;
+  top: 118px;
+  bottom: 220px;
+  left: var(--hud-inset);
+  width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.h-menu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.h-menu-title {
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  opacity: 0.65;
+}
+
+.h-menu-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  opacity: 0.4;
+}
+
+.h-menu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 88%, transparent 100%);
+}
+
+.h-mitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  color: color-mix(in srgb, var(--accent) 48%, #d6d0c8);
+  opacity: 0.55;
+}
+
+.h-mitem.is-live {
+  opacity: 0.95;
+  color: color-mix(in srgb, var(--accent) 85%, white);
+}
+
+.h-mdot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+  flex: 0 0 auto;
+}
+
+.h-mitem.is-live .h-mdot {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+
+.h-mname {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.h-mok {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  opacity: 0.7;
+}
+
+/* -- bottom-left control box --------------------------------------------- */
+
+.h-control {
+  position: absolute;
+  left: var(--hud-inset);
+  bottom: var(--gap-lg);
+  width: 210px;
+  pointer-events: auto;
+  padding: 10px 12px 12px;
+  background: color-mix(in srgb, var(--accent) 6%, rgba(10, 4, 0, 0.6));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  backdrop-filter: blur(6px);
+  z-index: 5;
+}
+
+.h-ctl-head {
+  font-size: 9px;
+  letter-spacing: 0.32em;
+  opacity: 0.6;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  margin-bottom: 10px;
+}
+
+.h-ctl-pads {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.h-pad {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 4%, rgba(0, 0, 0, 0.35));
+  color: color-mix(in srgb, var(--accent) 65%, white);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  padding: 7px 0;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.h-pad.on {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: #fff6e6;
+  box-shadow: 0 0 14px -2px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+/* The three pads accent in different warm hues once lit, so the row reads
+   as three distinct functions rather than three copies of the same button. */
+.h-pad-voice.on { border-color: color-mix(in srgb, #ff8a2b 68%, transparent); }
+.h-pad-hand.on  { border-color: color-mix(in srgb, #ffb347 68%, transparent); }
+.h-pad-eye.on   { border-color: color-mix(in srgb, #ff5a1f 68%, transparent); }
+
+.h-ctl-meter {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.h-ctl-mlabel {
+  font-size: 8px;
+  letter-spacing: 0.3em;
+  opacity: 0.55;
+}
+
+.h-ctl-mbar {
+  height: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  overflow: hidden;
+}
+
+.h-ctl-mfill {
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  transform-origin: left;
+  transition: transform 90ms linear;
+}
+
+.h-ctl-mval {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  opacity: 0.75;
+}
+
+/* -- top-centre tool badge ----------------------------------------------- */
+
+.h-tool {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, rgba(10, 4, 0, 0.6));
+  backdrop-filter: blur(5px);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 22%, transparent);
+  white-space: nowrap;
+}
+
+.h-tool-k {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 8px;
+  letter-spacing: 0.34em;
+  opacity: 0.6;
+  padding-right: 10px;
+  border-right: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.h-tool-n {
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  color: #fff6e6;
+  text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 60%, transparent);
+  max-width: 48vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.h-tool-spin {
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: h-spin 0.7s linear infinite;
+}
+
+@keyframes h-spin { to { transform: rotate(360deg); } }
+
+/* -- bottom information feed --------------------------------------------- */
+
+.h-info {
+  position: absolute;
+  left: calc(var(--hud-inset) + 230px);
+  right: var(--hud-inset);
+  bottom: var(--gap-lg);
+  max-width: 900px;
+  padding: 12px 16px 14px;
+  background: color-mix(in srgb, var(--accent) 5%, rgba(10, 4, 0, 0.55));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  backdrop-filter: blur(6px);
+  z-index: 5;
+}
+
+.h-info-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  margin-bottom: 10px;
+}
+
+.h-info-label {
+  font-size: 9px;
+  letter-spacing: 0.32em;
+  opacity: 0.6;
+}
+
+.h-info-ts {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  opacity: 0.45;
+}
+
+.h-info-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.h-info-line {
+  margin: 0;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.h-info-who {
+  flex: 0 0 56px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  opacity: 0.5;
+  padding-top: 2px;
+  text-transform: uppercase;
+}
+
+.h-info-line.is-you .h-info-text { opacity: 0.6; color: #e6dcc8; }
+.h-info-line.is-j .h-info-text {
+  color: #fff3e0;
+  text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.h-info-idle { opacity: 0.55; font-style: italic; }
+
+/* -- live caption, errors, footer ---------------------------------------- */
+
+.h-caption {
+  position: absolute;
+  left: 50%;
+  bottom: 190px;
+  transform: translateX(-50%);
+  font-size: 16px;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: #fff;
+  opacity: 0.9;
+  max-width: 60vw;
+  text-align: center;
+  z-index: 5;
+}
+
+.h-error {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  color: #ff8a6b;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0.04em;
+  max-width: 60vw;
+  text-align: center;
+  opacity: 0.9;
+  z-index: 5;
+}
+
+.h-foot {
+  position: absolute;
+  right: var(--hud-inset);
+  bottom: 14px;
+  font-size: 9px;
+  opacity: 0.4;
+  letter-spacing: 0.2em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 5;
+}
+
+.h-hint { display: flex; align-items: center; gap: 6px; }
+.h-sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+  margin: 0 6px;
+}
+
+.h-voice {
+  margin-left: 8px;
+  opacity: 0.65;
+  font-family: 'JetBrains Mono', monospace;
+  letter-spacing: 0.08em;
+}
+
+/* Reposition the suggestions line so it clears the new info panel. */
+.suggest {
+  left: 50%;
+  bottom: 220px;
+  transform: translateX(-50%);
+}
+
+/* Responsive: on phones the left menu collapses to a short strip above the
+   info feed, and the control box folds under it. The orb stays centred. */
+@media (max-width: 820px) {
+  .h-menu {
+    top: 86px;
+    bottom: auto;
+    left: 16px;
+    right: 16px;
+    width: auto;
+    max-height: 28vh;
+  }
+  .h-menu-list { -webkit-mask-image: none; mask-image: none; }
+  .h-control {
+    left: 16px;
+    right: auto;
+    bottom: 14px;
+    width: auto;
+    padding: 8px 10px 10px;
+  }
+  .h-info {
+    left: 16px;
+    right: 16px;
+    bottom: 110px;
+    max-width: none;
+  }
+  .h-foot { display: none; }
+  .h-mark { font-size: 15px; letter-spacing: 0.3em; }
+  .h-sub { display: none; }
+}
+
+/* ---------------------------------------------------------------------------
+   V2 — the reference-frame rewrite.
+
+   Modelled on video 2: a dense scrolling terminal log down the left edge,
+   a sphere dead-centre, a small transcript panel along the bottom. No side
+   rails, no control box, no boxed module list. The `.hud.v2` class on the
+   root disables the earlier `.h-*` chrome so the two layouts never fight.
+   --------------------------------------------------------------------------- */
+
+.hud.v2 .h-top,
+.hud.v2 .h-menu,
+.hud.v2 .h-control,
+.hud.v2 .h-info,
+.hud.v2 .h-tool,
+.hud.v2 .h-foot,
+.hud.v2 .h-caption,
+.hud.v2 .h-error,
+.hud.v2 .v2-info { display: none; }
+
+/* -- top strip ----------------------------------------------------------- */
+
+.v2-top {
+  position: absolute;
+  top: 22px;
+  left: 34px;
+  right: 34px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  z-index: 5;
+}
+
+.v2-mark {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  letter-spacing: 0.44em;
+  color: color-mix(in srgb, var(--accent) 88%, white);
+  text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+.v2-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.3em;
+  opacity: 0.8;
+}
+
+.v2-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent);
+  animation: v2-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes v2-pulse {
+  0%, 100% { opacity: 1; transform: scale(1) }
+  50%      { opacity: 0.4; transform: scale(0.72) }
+}
+
+/* -- terminal log (left column) ------------------------------------------ */
+
+.t-log {
+  position: absolute;
+  top: 58px;
+  bottom: 170px;
+  left: 34px;
+  width: 280px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--accent) 80%, #efe8ff);
+  font-family: 'JetBrains Mono', monospace;
+  /* A faint deep-violet wash behind the column so the terminal stays
+     readable against the sphere's bloom without looking like a boxed panel. */
+  background: linear-gradient(90deg,
+    rgba(6, 4, 18, 0.55) 0%,
+    rgba(6, 4, 18, 0.35) 70%,
+    transparent 100%);
+  padding: 8px 10px 0 6px;
+}
+
+.t-log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 0 6px 0;
+  margin-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  font-size: 9px;
+  letter-spacing: 0.32em;
+  opacity: 0.7;
+}
+
+.t-log-title { text-transform: uppercase }
+.t-log-seq {
+  opacity: 0.55;
+  letter-spacing: 0.14em;
+}
+
+.t-log-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: block;
+  /* Denser: smaller font, tighter line-height. */
+  font-size: 8.5px;
+  line-height: 1.25;
+  letter-spacing: 0;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 6%, #000 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 6%, #000 100%);
+}
+
+.t-log-line {
+  display: block;
+  flex-shrink: 0;
+}
+
+.t-log-line {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: clip;
+  color: #ece4ff;
+  opacity: 1;
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 1),
+    0 0 6px rgba(0, 0, 0, 0.9),
+    0 0 10px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.t-log-line.dim { opacity: 0.6; color: #c6bbe8; }
+
+/* -- tool chip ----------------------------------------------------------- */
+
+.v2-tool {
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, rgba(10, 4, 0, 0.6));
+  backdrop-filter: blur(5px);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 22%, transparent);
+  white-space: nowrap;
+}
+
+.v2-tool-k {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 8px;
+  letter-spacing: 0.34em;
+  opacity: 0.6;
+  padding-right: 10px;
+  border-right: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.v2-tool-n {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: #fff6e6;
+  text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 60%, transparent);
+  max-width: 44vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.v2-tool-spin {
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: v2-spin 0.7s linear infinite;
+}
+@keyframes v2-spin { to { transform: rotate(360deg) } }
+
+/* -- bottom transcript panel --------------------------------------------- */
+
+.v2-info {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  width: min(880px, calc(100vw - 420px));
+  padding: 10px 16px 12px;
+  z-index: 5;
+  /* Open edges, not a card — the reference frame's bottom reads as text
+     drawn straight on the glass, with a thin line as a baseline only. */
+  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 12%, transparent);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 5%, rgba(10, 4, 0, 0.55)) 40%,
+    transparent 100%
+  );
+}
+
+.v2-info-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  opacity: 0.6;
+}
+
+.v2-info-ts { opacity: 0.55; letter-spacing: 0.14em }
+.v2-info-level { margin-left: 10px; opacity: 0.8 }
+
+.v2-info-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v2-info-line {
+  margin: 0;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.v2-info-who {
+  flex: 0 0 56px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  opacity: 0.55;
+  padding-top: 2px;
+}
+
+.v2-you .v2-info-text { opacity: 0.65; color: #e6dcc8 }
+.v2-j .v2-info-text {
+  color: #fff3e0;
+  text-shadow: 0 0 20px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.v2-info-idle { opacity: 0.55; font-style: italic }
+
+/* -- caption, error, footer ---------------------------------------------- */
+
+.v2-caption {
+  position: absolute;
+  left: 50%;
+  bottom: 160px;
+  transform: translateX(-50%);
+  font-size: 15px;
+  color: #fff;
+  opacity: 0.88;
+  max-width: 60vw;
+  text-align: center;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  z-index: 5;
+}
+
+.v2-error {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  color: #ff8a6b;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0.04em;
+  max-width: 60vw;
+  text-align: center;
+  opacity: 0.9;
+  z-index: 5;
+}
+
+.v2-foot {
+  position: absolute;
+  right: 34px;
+  bottom: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  opacity: 0.45;
+  letter-spacing: 0.2em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 5;
+}
+
+.v2-sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+  margin: 0 6px;
+}
+
+.v2-voice {
+  margin-left: 8px;
+  opacity: 0.7;
+  letter-spacing: 0.08em;
+}
+
+.hud.v2 kbd {
+  font-family: 'JetBrains Mono', monospace;
+  border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+  padding: 1px 5px;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
+
+/* Hide the body::after cyan scanlines overlay only for v2 (they tinge the
+   whole frame the wrong direction with the new sphere). The body gradient
+   is still fine. */
+.hud.v2 ~ * {}
+
+/* Responsive */
+@media (max-width: 820px) {
+  .v2-top { left: 16px; right: 16px; top: 16px }
+  .t-log {
+    top: 48px;
+    left: 16px;
+    right: 16px;
+    bottom: auto;
+    width: auto;
+    height: 28vh;
+  }
+  .v2-info {
+    width: calc(100vw - 32px);
+    bottom: 24px;
+    left: 16px;
+    right: 16px;
+    transform: none;
+  }
+  .v2-caption { bottom: 150px; max-width: 86vw }
+  .v2-foot { display: none }
+}
+
+/* ---------------------------------------------------------------------------
+   Frequency bar and right-side readouts
+   --------------------------------------------------------------------------- */
+
+/* Oscilloscope waveform — single SVG line across the bottom edge. */
+.wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 44px;
+  padding: 0 var(--hud-inset, 34px);
+  z-index: 5;
+  pointer-events: none;
+  color: var(--accent);
+}
+
+.wave svg {
+  display: block;
+  width: 100%;
+  height: 90px;
+}
+
+.wave-glow {
+  will-change: d;
+}
+
+/* -- right-side telemetry readouts --------------------------------------- */
+
+.rd {
+  position: absolute;
+  top: 58px;
+  bottom: 170px;
+  right: 34px;
+  width: 220px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--accent) 85%, #efe8ff);
+  font-family: 'JetBrains Mono', monospace;
+  background: linear-gradient(270deg,
+    rgba(6, 4, 18, 0.55) 0%,
+    rgba(6, 4, 18, 0.35) 70%,
+    transparent 100%);
+  padding: 8px 6px 0 10px;
+}
+
+.rd-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  font-size: 9px;
+  letter-spacing: 0.32em;
+  opacity: 0.7;
+}
+
+.rd-seq { opacity: 0.55; letter-spacing: 0.14em }
+
+.rd-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.rd-row {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  align-items: center;
+  gap: 10px;
+  color: #ece4ff;
+  text-shadow: 0 0 4px rgba(0, 0, 0, 0.9), 0 0 10px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.rd-icon {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  color: color-mix(in srgb, var(--accent) 75%, white);
+  opacity: 0.9;
+}
+
+.rd-ic {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.rd-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rd-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.rd-label {
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  opacity: 0.55;
+}
+
+.rd-value {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--accent) 95%, white);
+}
+
+.rd-bar {
+  display: block;
+  height: 3px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.rd-bar-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 60%, transparent) 0%,
+    var(--accent) 100%
+  );
+  box-shadow: 0 0 6px var(--accent);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 350ms ease;
+}
+
+/* Collapse the readouts into a smaller strip on phones. */
+@media (max-width: 820px) {
+  .rd {
+    top: 48px;
+    bottom: auto;
+    right: 16px;
+    width: 160px;
+    height: 28vh;
+  }
+  .wave { padding: 0 16px; bottom: 24px }
+  .wave svg { height: 70px }
 }

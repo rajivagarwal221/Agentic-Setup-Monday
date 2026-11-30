@@ -13,8 +13,8 @@ const onWsl =
   process.platform === 'linux' &&
   (Boolean(process.env.WSL_DISTRO_NAME) || existsSync('/proc/sys/fs/binfmt_misc/WSLInterop'))
 
-const PIPE = `monday-test-${randomBytes(4).toString('hex')}`
-process.env.MONDAY_CHROME_PIPE = PIPE
+const PIPE = `jarvis-test-${randomBytes(4).toString('hex')}`
+process.env.JARVIS_CHROME_PIPE = PIPE
 
 /** A one-shot fake native host. Resolves once the pipe exists. */
 function fakeHost(replyText) {
