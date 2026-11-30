@@ -1,6 +1,7 @@
 import { BACKEND, MODEL } from '../config'
 import * as direct from './anthropic'
 import * as bridge from './bridge'
+import { useLanes } from './lanes'
 import type { AskHandlers, Msg } from './anthropic'
 import type { Blade, Panel } from '../store'
 
@@ -139,7 +140,10 @@ export function connectedLabels(): string[] {
  * first frame arrives it is simply unknown, which is better than a guess.
  */
 export function whoAnswered(): { lane: string; model: string } {
-  return usingBridge
-    ? { lane: 'claude-cli', model: bridge.bridgeModel() || 'claude' }
-    : { lane: 'claude-api', model: MODEL }
+  if (!usingBridge) return { lane: 'claude-api', model: MODEL }
+  // The router may have sent this turn to a local or free lane; the last
+  // routing decision is the one that answered it (a fallback re-routes).
+  const last = useLanes.getState().last
+  if (last && last.lane !== 'claude-cli') return { lane: last.lane, model: last.model ?? last.lane }
+  return { lane: 'claude-cli', model: bridge.bridgeModel() || 'claude' }
 }

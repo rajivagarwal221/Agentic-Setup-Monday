@@ -42,6 +42,7 @@ import {
   recentSessions,
   sessionEvents,
 } from './state.mjs'
+import { lanes as laneList, route, runCheap } from './router.mjs'
 import {
   builtinTools,
   checkToolUse,
@@ -788,7 +789,7 @@ const http = await import('node:http')
 // The SQLite event log. Best effort: if it cannot open, the bridge still runs.
 await openState()
 
-/** The one lane this bridge runs today. The router (phase 3) will add more. */
+/** The agent session's lane. Cheap lanes (local, free) are in router.mjs. */
 const LANE = 'claude-cli'
 
 const handleRequest = async (req, res) => {
@@ -1230,6 +1231,10 @@ wss.on('connection', (socket) => {
     JSON.stringify({ type: 'ready', servers: Object.keys(MCP_SERVERS), model: MODEL }),
   )
 
+  void laneList({ claudeModel: MODEL, fresh: true }).then((list) => {
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: 'lanes', lanes: list }))
+  })
+
   /** Resolves the pending user message into the SDK's input generator. */
   let deliver = null
   let closed = false
@@ -1296,6 +1301,70 @@ wss.on('connection', (socket) => {
   }
   const flushAllText = () => {
     for (const key of [...textBlocks.keys()]) flushText(key)
+  }
+
+  /**
+   * Context does not carry between lanes, so the bridge carries it: the last
+   * few exchanges go to a cheap lane with each question, and cheap turns the
+   * agent never saw are told to it at the top of its next one.
+   */
+  const recent = []
+  const remember = (q, a) => {
+    if (!q || !a) return
+    recent.push({ q, a })
+    if (recent.length > 8) recent.shift()
+  }
+  let unseen = []
+  let claudeQuestion = ''
+  /** Aborts the cheap turn in flight, if any. */
+  let cheapAbort = null
+
+  const toClaude = (text) => {
+    const preface = unseen.length
+      ? `(While you were not involved, another model answered these, for context only:\n${unseen
+          .map((h) => `User: ${h.q}\nAnswer: ${h.a}`)
+          .join('\n')})\n\n`
+      : ''
+    unseen = []
+    claudeQuestion = text
+    const full = preface + text
+    if (deliver) {
+      const resolve = deliver
+      deliver = null
+      resolve(full)
+    } else {
+      inbox.push(full)
+    }
+  }
+
+  /** One turn on the local or free lane. Falls back to Claude if it fails. */
+  const cheapTurn = async (decision, text) => {
+    const ctrl = new AbortController()
+    cheapAbort = ctrl
+    const started = Date.now()
+    try {
+      const r = await runCheap(decision, text, recent, { signal: ctrl.signal })
+      if (ctrl.signal.aborted) throw new Error('aborted')
+      emit('assistant_text', { key: `cheap:${answering}`, text: r.text })
+      sendTurn({ type: 'text', delta: r.text })
+      sendTurn({ type: 'done', text: r.text, costUsd: 0 })
+      emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+      remember(text, r.text)
+      unseen.push({ q: text, a: r.text })
+      if (unseen.length > 4) unseen.shift()
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        emit('cancelled', {})
+        emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+        return
+      }
+      const reason = `${decision.lane} failed (${String(err?.message ?? err).slice(0, 120)}); used Claude`
+      console.warn(`[monday] ${reason}`)
+      emit('routing_decision', { lane: LANE, model: MODEL, reason, by: 'fallback', ms: Date.now() - started })
+      toClaude(text)
+    } finally {
+      if (cheapAbort === ctrl) cheapAbort = null
+    }
   }
 
   /**
@@ -1596,6 +1665,7 @@ wss.on('connection', (socket) => {
       }
       case 'result':
         flushAllText()
+        if (msg.subtype === 'success') remember(claudeQuestion, msg.result)
         if (msg.subtype !== 'success' && cancelledAsk !== null && cancelledAsk === answering) {
           emit('cancelled', {})
         } else if (msg.subtype !== 'success') {
@@ -1778,22 +1848,27 @@ wss.on('connection', (socket) => {
        */
       const text = msg.text
       const id = typeof msg.id === 'string' ? msg.id : null
-      void settling.then(() => {
+      const override = typeof msg.lane === 'string' ? msg.lane : null
+      void settling.then(async () => {
         answering = id
         emit('user_message', { text })
-        emit('routing_decision', {
-          lane: LANE,
-          model: MODEL,
-          reason: 'Claude is the only lane until the router lands.',
-          ms: 0,
-        })
-        if (deliver) {
-          const resolve = deliver
-          deliver = null
-          resolve(text)
-        } else {
-          inbox.push(text)
+        let decision
+        try {
+          decision = await route(text, { override, claudeModel: MODEL })
+        } catch (err) {
+          decision = { lane: LANE, model: MODEL, reason: `router failed: ${err?.message ?? err}`, by: 'rules', ms: 0 }
         }
+        // A newer question or an interrupt arrived while routing: drop this one.
+        if (answering !== id) return
+        // Stopped while the router was still deciding.
+        if (cancelledAsk !== null && cancelledAsk === id) {
+          cancelledAsk = null
+          emit('cancelled', {})
+          return
+        }
+        emit('routing_decision', decision)
+        if (decision.lane === LANE) toClaude(text)
+        else await cheapTurn(decision, text)
       })
     }
 
@@ -1807,6 +1882,7 @@ wss.on('connection', (socket) => {
     }
 
     if (msg.type === 'interrupt') {
+      cheapAbort?.abort()
       // Marks the turn in flight as cancelled on purpose, so the failed result
       // it is about to produce is not reported as a fault.
       cancelledAsk = answering

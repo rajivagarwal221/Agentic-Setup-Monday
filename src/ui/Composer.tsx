@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useStore } from '../store'
+import { useLanes } from '../lib/lanes'
 
 /**
  * The text box. Typing is the same turn as speaking: Enter hands the text to
@@ -14,6 +15,10 @@ export function Composer({ onSend, onStop }: { onSend: (text: string) => void; o
   const setDraft = useStore((s) => s.setDraft)
   const phase = useStore((s) => s.phase)
   const box = useRef<HTMLTextAreaElement>(null)
+  const lanes = useLanes((s) => s.lanes)
+  const choice = useLanes((s) => s.choice)
+  const setChoice = useLanes((s) => s.setChoice)
+  const last = useLanes((s) => s.last)
   const ready = phase !== 'offline' && phase !== 'boot'
   // Stop is offered whenever a turn is in flight, typed or spoken.
   const busy = phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
@@ -41,6 +46,33 @@ export function Composer({ onSend, onStop }: { onSend: (text: string) => void; o
         send()
       }}
     >
+      {last && (
+        <div className="route-chip" title={last.reason} aria-live="polite">
+          <span className="route-arrow" aria-hidden>
+            →
+          </span>
+          {last.lane}
+          {last.model ? ` · ${last.model}` : ''}
+          <span className="route-by">{last.by === 'override' ? 'your pick' : last.by}</span>
+        </div>
+      )}
+      {lanes.length > 0 && (
+        <select
+          className="lane-pick"
+          value={choice}
+          onChange={(e) => setChoice(e.target.value)}
+          aria-label="Which lane answers"
+          title="Auto lets the router choose; pick a lane to force it"
+        >
+          <option value="auto">Auto</option>
+          {lanes.map((l) => (
+            <option key={l.id} value={l.id} disabled={!l.available}>
+              {l.label}
+              {l.available ? (l.model && l.id !== 'claude-cli' ? ` (${l.model})` : '') : ` (${l.why})`}
+            </option>
+          ))}
+        </select>
+      )}
       <textarea
         id="composer"
         ref={box}

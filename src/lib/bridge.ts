@@ -2,6 +2,7 @@ import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 import { ingestEvent, type MondayEvent } from './activity'
+import { useLanes, type Lane } from './lanes'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -38,6 +39,7 @@ type Frame = {
   servers?: Array<string | { name?: string }>
   model?: string
   event?: MondayEvent
+  lanes?: Lane[]
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -191,6 +193,17 @@ function dispatch(ws: WebSocket) {
       // tied to a pending ask: it describes every turn, including ones
       // this page has already abandoned.
       ingestEvent(msg.event)
+      if (msg.event.type === 'routing_decision') {
+        const d = msg.event.data
+        useLanes.getState().setLast({
+          lane: String(d.lane ?? ''),
+          model: typeof d.model === 'string' ? d.model : null,
+          reason: String(d.reason ?? ''),
+          by: String(d.by ?? ''),
+        })
+      }
+    } else if (msg.type === 'lanes' && Array.isArray(msg.lanes)) {
+      useLanes.getState().setLanes(msg.lanes)
     } else if (msg.type === 'panel' && msg.panel) {
       onPanel?.(msg.panel)
     } else if (msg.type === 'blade' && msg.blade) {
@@ -481,7 +494,8 @@ export async function ask(
     arm()
 
     try {
-      ws.send(JSON.stringify({ type: 'ask', text: prompt, id }))
+      // The lane picked in the composer; 'auto' lets the bridge's router choose.
+      ws.send(JSON.stringify({ type: 'ask', text: prompt, id, lane: useLanes.getState().choice }))
     } catch (err) {
       // The socket can go into CLOSING between connect() resolving and here.
       fail(err instanceof Error ? err : new Error(String(err)))
