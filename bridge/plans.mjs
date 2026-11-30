@@ -15,7 +15,9 @@
  * every step's output must pass its verifier.
  */
 
-/** What a step may call. Phase 5 adds files, shell and the browser here. */
+import { TOOL_SPECS } from './tools.mjs'
+
+/** What a step may call: model lanes, then tools that run without a model. */
 export const PLAN_TOOLS = {
   run_claude: { lane: 'claude-cli', about: 'Claude (paid plan): hard reasoning, careful writing, web lookups, reading files, final review' },
   run_codex: { lane: 'codex-cli', about: 'Codex (paid plan): code, scripts, a second opinion from another model family' },
@@ -23,6 +25,11 @@ export const PLAN_TOOLS = {
   run_free: { lane: 'free', about: 'a free-tier API model: summarise, rewrite, classify, draft' },
   run_local: { lane: 'local', about: 'an Ollama model: quick, cheap language work' },
   save_output: { lane: null, about: 'put a finished result on the Outputs page' },
+  list_dir: { lane: null, about: 'list a folder (inputs: path, optional glob like "*.pdf")' },
+  read_file: { lane: null, about: 'read a text file up to 200 KB (inputs: path)' },
+  write_file: { lane: null, about: "write a file into Monday's outputs folder (inputs: path relative to it, content)" },
+  run_shell: { lane: null, about: 'run a PowerShell command (inputs: command, optional cwd). Read-only commands like git status run freely; anything else waits for the user to allow it' },
+  read_url: { lane: null, about: 'read a web page as text (inputs: url)' },
 }
 
 const LANE_INPUTS = { prompt: true, context: false }
@@ -33,6 +40,7 @@ export const TOOL_INPUTS = {
   run_free: LANE_INPUTS,
   run_local: LANE_INPUTS,
   save_output: { content: true, title: false },
+  ...TOOL_SPECS,
 }
 
 export const ON_FAILURE = ['stop', 'retry_once_then_ask', 'skip', 'ask']
@@ -46,7 +54,7 @@ const TODO = /\bTODO\b/
  * Checks a plan before anything runs. Returns { ok, errors, todos }; todos
  * are inputs still marked TODO, which block running until filled in.
  */
-export function validatePlan(steps) {
+export function validatePlan(steps, machineCheck = null) {
   const errors = []
   const todos = []
   if (!Array.isArray(steps) || steps.length === 0) return { ok: false, errors: ['the plan has no steps'], todos }
@@ -101,6 +109,10 @@ export function validatePlan(steps) {
       else if (v.type === 'min_length' && !(Number.isInteger(v.n) && v.n > 0)) errors.push(`${where}: verify "min_length" needs a positive n`)
     }
     if (step.expected !== undefined && typeof step.expected !== 'string') errors.push(`${where}: expected must be text`)
+    if (step.confirmed !== undefined && typeof step.confirmed !== 'boolean') errors.push(`${where}: confirmed must be true or false`)
+    // Paths, URLs and the shell allowlist need the machine (tools.mjs).
+    const problem = machineCheck?.(step)
+    if (problem) errors.push(problem)
   }
   return { ok: errors.length === 0 && todos.length === 0, errors, todos }
 }
@@ -159,7 +171,17 @@ export const PLAN_SCHEMA = {
           tool: { type: 'string', enum: Object.keys(PLAN_TOOLS) },
           inputs: {
             type: 'object',
-            properties: { prompt: { type: 'string' }, context: { type: 'string' }, content: { type: 'string' }, title: { type: 'string' } },
+            properties: {
+              prompt: { type: 'string' },
+              context: { type: 'string' },
+              content: { type: 'string' },
+              title: { type: 'string' },
+              path: { type: 'string' },
+              glob: { type: 'string' },
+              command: { type: 'string' },
+              cwd: { type: 'string' },
+              url: { type: 'string' },
+            },
             additionalProperties: false,
           },
           expected: { type: 'string' },
@@ -207,5 +229,8 @@ Rules:
 - on_failure: "stop" for steps later ones depend on, "retry_once_then_ask" for flaky model steps,
   "skip" for nice-to-have steps.
 - End with save_output when the result is something the user will keep.
+- Use the non-model tools (list_dir, read_file, read_url, run_shell, write_file) to gather or write
+  things directly instead of asking a model to. Paths are Windows paths. Prefer read-only shell
+  commands; only use another command when the task truly needs it, because the user must allow it.
 - "summary" is one sentence describing the plan.`
 }

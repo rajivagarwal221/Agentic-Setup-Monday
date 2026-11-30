@@ -12,6 +12,8 @@ export type PlanStep = {
   expected?: string
   verify?: { type: string; text?: string; n?: number }
   on_failure?: string
+  /** Ticked on the approval screen to let a command off the allowlist run. */
+  confirmed?: boolean
 }
 
 export type StepResult = {
@@ -37,7 +39,34 @@ export type Plan = {
   updated: number
 }
 
-export const PLAN_TOOL_NAMES = ['run_claude', 'run_codex', 'run_antigravity', 'run_free', 'run_local', 'save_output'] as const
+export const PLAN_TOOL_NAMES = [
+  'run_claude',
+  'run_codex',
+  'run_antigravity',
+  'run_free',
+  'run_local',
+  'save_output',
+  'list_dir',
+  'read_file',
+  'write_file',
+  'run_shell',
+  'read_url',
+] as const
+
+/** Each tool's inputs, main one first; mirrors TOOL_INPUTS in bridge/plans.mjs. */
+export const TOOL_FIELDS: Record<string, string[]> = {
+  run_claude: ['prompt', 'context'],
+  run_codex: ['prompt', 'context'],
+  run_antigravity: ['prompt', 'context'],
+  run_free: ['prompt', 'context'],
+  run_local: ['prompt', 'context'],
+  save_output: ['content', 'title'],
+  list_dir: ['path', 'glob'],
+  read_file: ['path'],
+  write_file: ['path', 'content'],
+  run_shell: ['command', 'cwd'],
+  read_url: ['url'],
+}
 export const ON_FAILURE = ['stop', 'retry_once_then_ask', 'skip', 'ask'] as const
 
 type State = {

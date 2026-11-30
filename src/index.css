@@ -3688,3 +3688,7 @@ kbd {
   .composer .bl-btn { padding: 7px 6px; letter-spacing: 0.08em; }
   .plan-foot { padding: 10px 14px 14px; }
 }
+.plan-input.plan-line { min-height: 0; resize: none; }
+.plan-mono { font-family: 'JetBrains Mono', monospace !important; font-size: 11.5px !important; }
+.plan-allow { display: flex; gap: 8px; align-items: flex-start; font-size: 11.5px; color: #ffd68a; text-transform: none; letter-spacing: 0.01em; line-height: 1.4; }
+.plan-allow input { margin-top: 2px; accent-color: #ffd68a; }

@@ -535,3 +535,35 @@ export async function probeUrl(url) {
     return { ...base, suggestion: 'blade_live', reason: err?.message ?? String(err) }
   }
 }
+
+/**
+ * A page as plain text, for a plan's read_url step: the article (by the same
+ * scoring the reading view uses), one block per line, headings marked. Same
+ * fetch path as the reader, so the same SSRF guard and size cap apply.
+ */
+export async function readPage(url, maxChars = 20_000) {
+  const page = await fetchText(url, { maxBytes: MAX_PAGE_BYTES, timeoutMs: PAGE_TIMEOUT_MS })
+  let title = ''
+  let text
+  if (page.type === 'text/plain' || page.type === 'text/markdown') {
+    text = page.text
+  } else if (/html|xml/.test(page.type)) {
+    const html = stripDangerous(page.text)
+    title = titleOf(html)
+    const parts = []
+    const pattern = /<(h1|h2|h3|p|li|blockquote|pre)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi
+    let m
+    const body = articleBody(html)
+    while ((m = pattern.exec(body)) !== null) {
+      const t = textOf(m[2])
+      if (!t) continue
+      const tag = m[1].toLowerCase()
+      parts.push(tag.startsWith('h') ? `## ${t}` : tag === 'li' ? `- ${t}` : t)
+    }
+    text = parts.join('\n\n') || textOf(body)
+  } else {
+    throw new Error(`not a readable page (${page.type || 'unknown type'})`)
+  }
+  const truncated = text.length > maxChars
+  return { url: page.url, title, text: truncated ? text.slice(0, maxChars) : text, truncated }
+}

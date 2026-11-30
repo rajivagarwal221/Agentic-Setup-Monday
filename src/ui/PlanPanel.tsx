@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { usePlans, awaiting, PLAN_TOOL_NAMES, ON_FAILURE, type Plan, type PlanStep } from '../lib/plans'
+import { usePlans, awaiting, PLAN_TOOL_NAMES, ON_FAILURE, TOOL_FIELDS, type Plan, type PlanStep } from '../lib/plans'
 import { sendPlan } from '../lib/bridge'
 import { useOutputs } from '../lib/outputs'
 import { Markdown } from './Markdown'
@@ -18,7 +18,15 @@ const TOOL_LABEL: Record<string, string> = {
   run_free: 'Free API',
   run_local: 'Local',
   save_output: 'Save to Outputs',
+  list_dir: 'List folder',
+  read_file: 'Read file',
+  write_file: 'Write file',
+  run_shell: 'Shell command',
+  read_url: 'Read web page',
 }
+
+/** Fields that hold a lot of text get a textarea; the rest a single line. */
+const LONG_FIELD = new Set(['prompt', 'content', 'context'])
 
 const STATUS_LABEL: Record<Plan['status'], string> = {
   drafting: 'Planning…',
@@ -60,7 +68,8 @@ function StepEditor({
   onChange: (s: PlanStep) => void
   result?: Plan['results'][string]
 }) {
-  const field = step.tool === 'save_output' ? 'content' : 'prompt'
+  const fields = TOOL_FIELDS[step.tool] ?? Object.keys(step.inputs)
+  const field = fields[0]
   const state = result?.state ?? 'pending'
   return (
     <li className={`plan-step plan-${state}`}>
@@ -73,12 +82,12 @@ function StepEditor({
             aria-label={`Tool for step ${step.id}`}
             onChange={(e) => {
               const tool = e.target.value
-              const inputs: Record<string, string> =
-                tool === 'save_output'
-                  ? { content: step.inputs.content ?? step.inputs.context ?? '' }
-                  : { prompt: step.inputs.prompt ?? '' }
-              if (tool !== 'save_output' && step.inputs.context) inputs.context = step.inputs.context
-              onChange({ ...step, tool, inputs })
+              // Keep what still applies; the main field carries over by position.
+              const next = TOOL_FIELDS[tool] ?? []
+              const inputs: Record<string, string> = {}
+              for (const f of next) if (step.inputs[f]) inputs[f] = step.inputs[f]
+              if (!inputs[next[0]]) inputs[next[0]] = step.inputs[field] ?? ''
+              onChange({ ...step, tool, inputs, confirmed: undefined })
             }}
           >
             {PLAN_TOOL_NAMES.map((t) => (
@@ -95,17 +104,46 @@ function StepEditor({
         {typeof result?.ms === 'number' && <span className="plan-meta">{(result.ms / 1000).toFixed(1)}s</span>}
       </div>
       {editable ? (
-        <textarea
-          className="plan-input"
-          value={step.inputs[field] ?? ''}
-          aria-label={`Step ${step.id} ${field}`}
-          onChange={(e) => onChange({ ...step, inputs: { ...step.inputs, [field]: e.target.value } })}
-          rows={3}
-        />
+        fields.map((f) =>
+          LONG_FIELD.has(f) || (f === 'command' && step.tool === 'run_shell') ? (
+            <textarea
+              key={f}
+              className={`plan-input${f === 'command' ? ' plan-mono' : ''}`}
+              value={step.inputs[f] ?? ''}
+              placeholder={f === field ? undefined : `${f} (optional)`}
+              aria-label={`Step ${step.id} ${f}`}
+              onChange={(e) => onChange({ ...step, inputs: { ...step.inputs, [f]: e.target.value } })}
+              rows={f === field ? 3 : 2}
+            />
+          ) : (
+            <input
+              key={f}
+              type="text"
+              className="plan-input plan-line plan-mono"
+              value={step.inputs[f] ?? ''}
+              placeholder={f === field ? f : `${f} (optional)`}
+              aria-label={`Step ${step.id} ${f}`}
+              onChange={(e) => onChange({ ...step, inputs: { ...step.inputs, [f]: e.target.value } })}
+            />
+          ),
+        )
       ) : (
-        <p className="plan-text">{step.inputs[field]}</p>
+        <p className={`plan-text${step.tool === 'run_shell' || step.tool.endsWith('_dir') || step.tool.endsWith('_file') || step.tool === 'read_url' ? ' plan-mono' : ''}`}>
+          {step.inputs[field]}
+        </p>
       )}
-      {step.inputs.context && <p className="plan-ctx">context: {step.inputs.context.slice(0, 160)}</p>}
+      {!editable && step.inputs.context && <p className="plan-ctx">context: {step.inputs.context.slice(0, 160)}</p>}
+      {step.tool === 'run_shell' && (
+        <label className="plan-allow">
+          <input
+            type="checkbox"
+            checked={step.confirmed === true}
+            disabled={!editable}
+            onChange={(e) => onChange({ ...step, confirmed: e.target.checked })}
+          />
+          Allow this command. Read-only commands such as git status run without this; anything else needs it.
+        </label>
+      )}
       <div className="plan-step-foot">
         {step.expected && <span>expects: {step.expected}</span>}
         {step.verify && step.verify.type !== 'non_empty' && (

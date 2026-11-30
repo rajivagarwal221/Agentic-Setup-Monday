@@ -158,7 +158,10 @@ or give your own "steps". The plan appears on Monday's screen; the USER reviews,
 You cannot run it. Use plan_status to follow it.
 Step format: {"id":1,"tool":"run_free","inputs":{"prompt":"..."},"expected":"...","on_failure":"stop"}.
 Tools: run_claude, run_codex, run_antigravity, run_free, run_local (inputs: prompt, optional context),
-save_output (inputs: content, optional title). Pass earlier results with "<stepN.output>" in context.
+save_output (inputs: content, optional title), list_dir (path, optional glob), read_file (path),
+write_file (path inside Monday's outputs folder, content), run_shell (command, optional cwd; anything
+beyond read-only commands waits for the user to allow it), read_url (url).
+Pass earlier results with "<stepN.output>" in context.
 Write unknown facts as "TODO: <question>" for the user to fill in.`,
     inputSchema: {
       task: z.string().min(1).describe('What the plan should achieve.'),

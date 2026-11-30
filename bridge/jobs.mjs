@@ -233,5 +233,23 @@ export function createJobs({ query, model, effort, workspace, tools, hooks, canU
     }
   }
 
-  return { run, saveOutput, structured }
+  /**
+   * Runs a machine tool (files, shell, web) and records it as a tool call in
+   * the log and the Activity drawer. Resolves to the tool's text output.
+   */
+  async function recordTool({ name, input, from = 'plan' }, fn) {
+    const turn = `${from}-tool-${Date.now().toString(36)}-${++seq}`
+    const id = `${turn}-call`
+    emit(turn, 'tool_use', { id, name, input })
+    try {
+      const text = await fn()
+      emit(turn, 'tool_result', { tool_use_id: id, is_error: false, ...resultText(text) }, id)
+      return text
+    } catch (err) {
+      emit(turn, 'tool_result', { tool_use_id: id, is_error: true, ...resultText(String(err?.message ?? err)) }, id)
+      throw err
+    }
+  }
+
+  return { run, saveOutput, structured, recordTool }
 }

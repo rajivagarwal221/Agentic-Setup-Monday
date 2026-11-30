@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { savePlan, recentPlans } from './state.mjs'
+import { checkStep, runTool } from './tools.mjs'
 import { lanes } from './router.mjs'
 import {
   PLAN_SCHEMA,
@@ -34,6 +35,12 @@ export function createPlans({ jobs, broadcast, claudeModel }) {
   }
 
   const view = (p) => ({ ...p })
+  const validate = (steps) => validatePlan(steps, checkStep)
+  /**
+   * Only a person ticks "Allow this command", on the approval screen. A plan
+   * from the planner or from Hermes never arrives pre-allowed.
+   */
+  const untrusted = (steps) => (Array.isArray(steps) ? steps.map(({ confirmed: _c, ...s }) => s) : [])
   const changed = (p) => {
     p.updated = Date.now()
     savePlan(p)
@@ -73,8 +80,8 @@ export function createPlans({ jobs, broadcast, claudeModel }) {
     try {
       const out = await jobs.structured(plannerPrompt(p.task, await available()), PLAN_SCHEMA)
       p.summary = String(out?.summary ?? '')
-      p.steps = Array.isArray(out?.steps) ? out.steps : []
-      p.validation = validatePlan(p.steps)
+      p.steps = untrusted(out?.steps)
+      p.validation = validate(p.steps)
       p.status = 'draft'
     } catch (err) {
       p.status = 'failed'
@@ -88,8 +95,8 @@ export function createPlans({ jobs, broadcast, claudeModel }) {
   function propose({ task, summary = '', steps, from = 'hermes' }) {
     const p = newPlan(task || summary || 'Plan from Hermes', from)
     p.summary = String(summary ?? '')
-    p.steps = Array.isArray(steps) ? steps : []
-    p.validation = validatePlan(p.steps)
+    p.steps = untrusted(steps)
+    p.validation = validate(p.steps)
     p.status = 'draft'
     changed(p)
     return view(p)
@@ -100,7 +107,7 @@ export function createPlans({ jobs, broadcast, claudeModel }) {
     const p = get(id)
     if (!['draft', 'paused', 'waiting', 'failed'].includes(p.status)) throw new Error(`cannot edit a plan that is ${p.status}`)
     p.steps = Array.isArray(steps) ? steps : p.steps
-    p.validation = validatePlan(p.steps)
+    p.validation = validate(p.steps)
     // Results of steps that were edited no longer describe them.
     for (const s of p.steps) {
       const r = p.results[s.id]
@@ -115,7 +122,7 @@ export function createPlans({ jobs, broadcast, claudeModel }) {
   function run(id, mode = 'all') {
     const p = get(id)
     if (!['draft', 'paused'].includes(p.status)) throw new Error(`cannot run a plan that is ${p.status}`)
-    p.validation = validatePlan(p.steps)
+    p.validation = validate(p.steps)
     if (!p.validation.ok) throw new Error('the plan has problems to fix first')
     p.mode = mode === 'step' ? 'step' : 'all'
     void drive(p)
@@ -193,6 +200,11 @@ export function createPlans({ jobs, broadcast, claudeModel }) {
         if (step.tool === 'save_output') {
           jobs.saveOutput({ title: inputs.title, content: inputs.content, prompt: p.task, from: 'plan' })
           output = inputs.content
+        } else if (!PLAN_TOOLS[step.tool]?.lane) {
+          // A machine tool: no model involved. Recorded in Activity like any tool call.
+          output = await jobs.recordTool({ name: step.tool, input: inputs, from: 'plan' }, () =>
+            runTool(step, inputs, { signal }),
+          )
         } else {
           const lane = PLAN_TOOLS[step.tool]?.lane
           // Saved to Outputs only by an explicit save_output step, so a plan
