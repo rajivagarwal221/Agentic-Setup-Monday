@@ -42,8 +42,10 @@ import {
   recentSessions,
   sessionEvents,
 } from './state.mjs'
-import { lanes as laneList, route, runCheap } from './router.mjs'
+import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
+import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
+import { createPlans } from './planrun.mjs'
 
 /** Lanes that run as a frontier CLI subprocess rather than an HTTP model. */
 const CLI_LANES = new Set(['codex-cli', 'antigravity'])
@@ -802,6 +804,64 @@ await openState()
 /** The agent session's lane. Cheap lanes (local, free) are in router.mjs. */
 const LANE = 'claude-cli'
 
+/** Sends a frame to every open HUD: jobs from Hermes belong to all of them. */
+const broadcast = (msg) => {
+  const frame = JSON.stringify(msg)
+  let n = 0
+  for (const client of wss.clients) {
+    if (client.readyState === client.OPEN) {
+      client.send(frame)
+      n++
+    }
+  }
+  return n
+}
+
+// Jobs from Hermes over MCP (bridge/jobs.mjs, bridge/mcp.mjs). Read-only on
+// every lane: the Claude lane gets the read-only built-ins whatever
+// JARVIS_ALLOW_WRITES says for the voice session.
+const JOB_TOKEN = bridgeToken()
+const jobs = createJobs({
+  query,
+  model: MODEL,
+  effort: EFFORT,
+  workspace: WORKSPACE,
+  tools: builtinTools(false),
+  hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
+  canUseTool: async (toolName) =>
+    decidePolicy(toolName, false)
+      ? { behavior: 'allow' }
+      : { behavior: 'deny', message: 'Blocked: jobs from Hermes run read-only.' },
+  broadcast,
+})
+
+// Plans (phase 4): made by the planner or proposed by Hermes, approved and run
+// only from a HUD. See planrun.mjs for the lifecycle.
+const plans = createPlans({ jobs, broadcast, claudeModel: MODEL })
+
+/** Reads a JSON request body, refusing anything over `max` bytes. */
+function readJson(req, max = 2_000_000) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (c) => {
+      size += c.length
+      if (size > max) {
+        reject(Object.assign(new Error('request too large'), { status: 413 }))
+        req.destroy()
+      } else chunks.push(c)
+    })
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+      } catch {
+        reject(Object.assign(new Error('body is not JSON'), { status: 400 }))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
 const handleRequest = async (req, res) => {
   if (!hostAllowed(req.headers.host)) {
     console.warn(`[monday] refused http request for host ${req.headers.host ?? '(none)'}`)
@@ -819,6 +879,54 @@ const handleRequest = async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, cors)
     return res.end()
+  }
+
+  // Jobs from Hermes (bridge/mcp.mjs). Token-gated, and never from a browser:
+  // a request carrying any Origin is refused, so no web page can reach them.
+  if (req.url?.startsWith('/jobs/')) {
+    const json = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (req.headers.origin) return json(403, { error: 'jobs are not available to web pages' })
+    if (!tokenOk(req.headers['x-monday-token'], JOB_TOKEN)) return json(401, { error: 'missing or wrong token' })
+    try {
+      if (req.method === 'GET' && req.url === '/jobs/lanes') {
+        const list = await laneList({ claudeModel: MODEL })
+        return json(200, { lanes: list.filter((l) => JOB_LANES.includes(l.id)) })
+      }
+      if (req.method === 'POST' && req.url === '/jobs/run') {
+        const body = await readJson(req)
+        // If Hermes gives up on the call (timeout, cancel), stop the work too.
+        const ctrl = new AbortController()
+        res.on('close', () => {
+          if (!res.writableEnded) ctrl.abort()
+        })
+        const done = await jobs.run({ lane: String(body.lane ?? ''), prompt: String(body.prompt ?? '') }, ctrl.signal)
+        return json(200, done)
+      }
+      // Hermes may propose a plan (a task for Monday's planner, or its own
+      // steps) and read its status. Running one needs a person at a HUD.
+      if (req.method === 'POST' && req.url === '/jobs/plan') {
+        const body = await readJson(req)
+        const plan = Array.isArray(body.steps)
+          ? plans.propose({ task: body.task, summary: body.summary, steps: body.steps, from: 'hermes' })
+          : await plans.create({ task: String(body.task ?? ''), from: 'hermes' })
+        return json(200, plan)
+      }
+      if (req.method === 'GET' && req.url?.startsWith('/jobs/plan?')) {
+        const id = new URL(req.url, 'http://x').searchParams.get('id') ?? ''
+        return json(200, plans.status(id))
+      }
+      if (req.method === 'POST' && req.url === '/jobs/output') {
+        const body = await readJson(req)
+        const huds = jobs.saveOutput({ title: body.title, content: body.content, prompt: body.prompt })
+        return json(200, { saved: true, openHuds: huds })
+      }
+      return json(404, { error: 'no such job route' })
+    } catch (err) {
+      return json(err.status ?? 400, { error: String(err?.message ?? err) })
+    }
   }
 
   // Read-only replay of the event log, for the Activity drawer and audits.
@@ -1244,6 +1352,8 @@ wss.on('connection', (socket) => {
   void laneList({ claudeModel: MODEL, fresh: true }).then((list) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: 'lanes', lanes: list }))
   })
+  // Plans waiting for approval, including ones Hermes proposed while no HUD was open.
+  socket.send(JSON.stringify({ type: 'plans', plans: plans.list() }))
 
   /** Resolves the pending user message into the SDK's input generator. */
   let deliver = null
@@ -1396,7 +1506,8 @@ wss.on('connection', (socket) => {
         emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
         return
       }
-      const reason = `${decision.lane} failed (${String(err?.message ?? err).slice(0, 120)}); used Claude`
+      const benchedNow = benchOnRefusal(decision.lane, err)
+      const reason = `${decision.lane} failed (${String(err?.message ?? err).slice(0, 120)})${benchedNow ? '; lane paused' : ''}; used Claude`
       console.warn(`[monday] ${reason}`)
       emit('routing_decision', { lane: LANE, model: MODEL, reason, by: 'fallback', ms: Date.now() - started })
       toClaude(text)
@@ -1908,6 +2019,23 @@ wss.on('connection', (socket) => {
         if (decision.lane === LANE) toClaude(text)
         else await cheapTurn(decision, text)
       })
+    }
+
+    // The approval screen. Errors go back to the socket that asked.
+    if (typeof msg.type === 'string' && msg.type.startsWith('plan_')) {
+      const id = typeof msg.id === 'string' ? msg.id : ''
+      const fail = (err) => send({ type: 'plan_error', id, message: String(err?.message ?? err) })
+      try {
+        if (msg.type === 'plan_create') void plans.create({ task: String(msg.task ?? ''), from: 'you' }).catch(fail)
+        else if (msg.type === 'plan_update') plans.update(id, msg.steps)
+        else if (msg.type === 'plan_run') plans.run(id, msg.mode === 'step' ? 'step' : 'all')
+        else if (msg.type === 'plan_next') plans.next(id)
+        else if (msg.type === 'plan_decide') plans.decide(id, String(msg.choice ?? ''))
+        else if (msg.type === 'plan_cancel') plans.cancel(id)
+      } catch (err) {
+        fail(err)
+      }
+      return
     }
 
     if (msg.type === 'reply' && typeof msg.id === 'string') {

@@ -3594,3 +3594,97 @@ kbd {
 @media (max-width: 420px) {
   .lane-pick { max-width: 74px; padding: 0 4px; }
 }
+
+/* ---------------------------------------------------------------------------
+   Plan approval screen (PlanPanel.tsx). Shares the Activity drawer's frame,
+   a little wider, and sits just above it (z 89) but below Outputs (z 90).
+   --------------------------------------------------------------------------- */
+
+.act-drawer.plan-drawer { width: min(580px, 100vw); z-index: 89; }
+
+.plan-status {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.plan-status-waiting, .plan-status-failed { color: #ff8a6b; border-color: rgba(255, 138, 107, 0.4); }
+.plan-status-done { color: #b8f5d0; border-color: rgba(184, 245, 208, 0.35); }
+
+.plan-task p { margin: 4px 0 0; color: #f1edff; font-size: 13px; line-height: 1.5; text-transform: none; letter-spacing: 0.01em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-task .plan-summary { color: #ddd6ff; opacity: 0.75; font-size: 12px; }
+
+.plan-todos { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px dashed color-mix(in srgb, var(--accent) 35%, transparent); }
+.plan-todo { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #f1edff; text-transform: none; letter-spacing: 0.01em; }
+.plan-todo input {
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  background: rgba(4, 3, 14, 0.6);
+  color: #f1edff;
+  font: 12px 'Rajdhani', system-ui, sans-serif;
+  padding: 6px 8px;
+}
+.plan-todo input:focus-visible { outline: 1px solid var(--accent); }
+
+.plan-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.plan-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent) 4%, rgba(12, 9, 34, 0.6));
+}
+.plan-running { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.plan-done { border-color: rgba(184, 245, 208, 0.3); }
+.plan-failed { border-color: rgba(255, 138, 107, 0.45); }
+.plan-skipped, .plan-cancelled { opacity: 0.55; }
+.plan-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plan-num {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  font: 10px 'JetBrains Mono', monospace;
+}
+.plan-step-head .lane-pick { max-width: 150px; height: 24px; }
+.plan-state { font: 9px 'JetBrains Mono', monospace; letter-spacing: 0.2em; text-transform: uppercase; opacity: 0.65; }
+.plan-running .plan-state { animation: v2-pulse 1.2s ease-in-out infinite; }
+.plan-meta { font: 9px 'JetBrains Mono', monospace; opacity: 0.5; }
+.plan-text { margin: 0; color: #f1edff; font-size: 12.5px; line-height: 1.5; text-transform: none; letter-spacing: 0.01em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 56px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  background: rgba(4, 3, 14, 0.55);
+  color: #f1edff;
+  font: 12.5px/1.5 'Rajdhani', system-ui, sans-serif;
+  padding: 6px 8px;
+  text-transform: none;
+  letter-spacing: 0.01em;
+}
+.plan-input:focus-visible { outline: 1px solid var(--accent); }
+.plan-ctx { margin: 0; font: 10px 'JetBrains Mono', monospace; opacity: 0.55; overflow-wrap: anywhere; }
+.plan-step-foot { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font: 9.5px 'JetBrains Mono', monospace; opacity: 0.75; letter-spacing: 0.04em; }
+.plan-step-foot .lane-pick { max-width: 210px; height: 22px; }
+.plan-out summary { cursor: pointer; font: 10px 'JetBrains Mono', monospace; letter-spacing: 0.08em; opacity: 0.75; }
+.plan-out .md { margin-top: 6px; max-height: 260px; overflow: auto; }
+
+.plan-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.plan-foot:empty { display: none; }
+
+.composer .bl-btn.composer-plan { padding: 7px 8px; }
+
+@media (max-width: 420px) {
+  .composer .bl-btn { padding: 7px 6px; letter-spacing: 0.08em; }
+  .plan-foot { padding: 10px 14px 14px; }
+}

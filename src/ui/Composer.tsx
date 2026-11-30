@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { useStore } from '../store'
 import { useLanes } from '../lib/lanes'
+import { sendPlan } from '../lib/bridge'
+import { usePlans } from '../lib/plans'
 
 /**
  * The text box. Typing is the same turn as speaking: Enter hands the text to
@@ -96,6 +98,22 @@ export function Composer({ onSend, onStop }: { onSend: (text: string) => void; o
       )}
       <button type="submit" className="bl-btn" disabled={!ready || !draft.trim()}>
         Send
+      </button>
+      <button
+        type="button"
+        className="bl-btn composer-plan"
+        disabled={!ready || !draft.trim()}
+        title="Turn this into a step-by-step plan you approve before it runs"
+        onClick={() => {
+          const task = draft.trim()
+          if (!task) return
+          setDraft('')
+          sendPlan({ type: 'plan_create', task }).catch((err) =>
+            usePlans.getState().setError(err instanceof Error ? err.message : String(err)),
+          )
+        }}
+      >
+        Plan
       </button>
     </form>
   )

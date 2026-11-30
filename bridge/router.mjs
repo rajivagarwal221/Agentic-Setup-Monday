@@ -93,6 +93,41 @@ function freeProvider(env) {
 let lanesCache = null
 
 /**
+ * Lanes paused after the provider refused them: out of credits (402), a key
+ * it will not accept (401/403), or a rate limit (429). Without this, auto
+ * routing would keep sending work to a lane that fails every time and falling
+ * back to Claude, paying for both.
+ */
+const benched = new Map()
+
+/** Pauses a lane if this error is a refusal worth waiting out. Returns true if it did. */
+export function benchOnRefusal(lane, err, now = Date.now()) {
+  const m = /\b(401|402|403|429)\b/.exec(String(err?.message ?? err))
+  if (!m) return false
+  const code = Number(m[1])
+  const minutes = code === 429 ? 10 : 60
+  const why =
+    code === 402
+      ? 'the provider asked for payment (402); paused for an hour'
+      : code === 429
+        ? 'rate-limited by the provider (429); paused for 10 minutes'
+        : `the provider refused the key (${code}); paused for an hour`
+  benched.set(lane, { why, until: now + minutes * 60_000 })
+  lanesCache = null
+  return true
+}
+
+function benchedWhy(lane, now = Date.now()) {
+  const b = benched.get(lane)
+  if (!b) return null
+  if (now >= b.until) {
+    benched.delete(lane)
+    return null
+  }
+  return b.why
+}
+
+/**
  * Every lane with whether it can run now and, if not, why. Cached briefly:
  * this is asked on every turn and on every connect.
  */
@@ -100,6 +135,9 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
   if (!fresh && lanesCache && Date.now() - lanesCache.at < LANES_TTL_MS) return lanesCache.list
   const pulled = await ollamaModels(fetcher)
   const localModel = env.MONDAY_LOCAL_MODEL || pulled[0] || null
+  // Ollama lists cloud models alongside local ones; they run on Ollama's
+  // servers and draw on your Ollama plan, which is worth saying in the picker.
+  const localIsCloud = Boolean(localModel && /[:-]cloud$/.test(localModel))
   const free = freeProvider(env)
   const agy = findCli('agy', env)
   const codex = findCli('codex', env)
@@ -112,7 +150,9 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
       available: Boolean(localModel && pulled.includes(localModel)),
       why: localModel
         ? pulled.includes(localModel)
-          ? 'Ollama on this laptop'
+          ? localIsCloud
+            ? "Ollama cloud: runs on Ollama's servers, uses your Ollama plan"
+            : 'Ollama on this laptop'
           : `${localModel} is not pulled in Ollama`
         : pulled.length === 0
           ? 'no Ollama model pulled (try: ollama pull qwen2.5:3b)'
@@ -140,6 +180,13 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
       why: codex ? 'Codex on your ChatGPT login (read-only)' : 'not installed (codex)',
     },
   ]
+  for (const lane of list) {
+    const why = lane.available ? benchedWhy(lane.id) : null
+    if (why) {
+      lane.available = false
+      lane.why = why
+    }
+  }
   lanesCache = { at: Date.now(), list }
   return list
 }
@@ -147,6 +194,7 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
 /** For tests, and after the user pulls a model or edits .env.local. */
 export const forgetLanes = () => {
   lanesCache = null
+  benched.clear()
 }
 
 /* --------------------------------------------------------------- routing */

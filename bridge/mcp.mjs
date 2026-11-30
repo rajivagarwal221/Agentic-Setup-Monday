@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+/**
+ * Monday as an MCP server, for Hermes (or any MCP client).
+ *
+ * Hermes launches this over stdio. It does no model work itself: every call is
+ * forwarded to the running Monday bridge (npm start), so the job runs through
+ * Monday's lanes, is recorded in its SQLite log, appears live in the HUD's
+ * Activity drawer and lands on the Outputs page.
+ *
+ * Tools:
+ *   list_lanes    which lanes can run right now, and why the others cannot
+ *   ask_lane      run one prompt on one lane (read-only) and get the answer
+ *   save_output   put something on Monday's Outputs page
+ *   propose_plan  hand Monday a multi-step task; the user approves it on screen
+ *   plan_status   follow a plan's steps and results
+ *
+ * Hermes config (config.yaml, under mcp_servers):
+ *   monday:
+ *     command: "node"
+ *     args: ["C:/Users/araji/AI/Monday/bridge/mcp.mjs"]
+ *     timeout: 600
+ *
+ * stdout carries the MCP protocol, so this file only ever logs to stderr.
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { z } from 'zod'
+
+const BRIDGE = (process.env.MONDAY_BRIDGE_URL ?? 'http://127.0.0.1:8787').replace(/\/+$/, '')
+const TOKEN_FILE = join(process.env.MONDAY_DATA_DIR ?? join(import.meta.dirname, '..', 'data'), 'bridge-token')
+
+function token() {
+  if (process.env.MONDAY_BRIDGE_TOKEN) return process.env.MONDAY_BRIDGE_TOKEN
+  try {
+    return readFileSync(TOKEN_FILE, 'utf8').trim()
+  } catch {
+    return null
+  }
+}
+
+/** One call to the bridge. Throws with a sentence Hermes can act on. */
+async function call(path, body) {
+  const t = token()
+  if (!t) throw new Error(`Monday's token is missing (${TOKEN_FILE}). Start Monday once with npm start to create it.`)
+  let res
+  try {
+    res = await fetch(`${BRIDGE}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', 'x-monday-token': t },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new Error(`Monday's bridge is not running at ${BRIDGE}. Start it with npm start in the Monday folder.`)
+  }
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(json.error ?? `Monday answered ${res.status}`)
+  return json
+}
+
+const ok = (text) => ({ content: [{ type: 'text', text }] })
+const fail = (err) => ({ isError: true, content: [{ type: 'text', text: String(err?.message ?? err) }] })
+
+const server = new McpServer({ name: 'monday', version: '1.0.0' })
+
+server.registerTool(
+  'list_lanes',
+  {
+    title: 'List Monday lanes',
+    description:
+      'List the lanes (models) Monday can run work on right now, with the reason any lane is unavailable. ' +
+      'Call this before ask_lane if you are unsure a lane is set up.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  },
+  async () => {
+    try {
+      const { lanes } = await call('/jobs/lanes')
+      return ok(lanes.map((l) => `${l.id}: ${l.available ? 'available' : 'unavailable'}${l.model ? ` (${l.model})` : ''} - ${l.why}`).join('\n'))
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'ask_lane',
+  {
+    title: 'Run work on a Monday lane',
+    description: `Run one self-contained prompt on one of Monday's lanes and return the answer. All lanes are read-only.
+Choose the lane for the work, to save the user's paid plan limits:
+- claude-cli: Claude (user's Claude plan). Hard reasoning, careful writing, web lookups, reading files, final review.
+- codex-cli: Codex (user's ChatGPT plan). Code, scripts, a second opinion from a different model family.
+- antigravity: Gemini via Antigravity (user's Google plan). Very long inputs: big documents, whole files.
+- free: a free-tier API model. Bulk summarising, rewriting, classifying, drafts.
+- local: a model through the user's Ollama. Quick, private, cheap language work.
+The lane sees nothing of your conversation: put everything it needs in the prompt.
+The job and its answer are recorded in Monday and shown on its screen.`,
+    inputSchema: {
+      lane: z.enum(['claude-cli', 'codex-cli', 'antigravity', 'free', 'local']).describe('Which lane runs the work.'),
+      prompt: z.string().min(1).describe('The complete, self-contained instruction for that model.'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async ({ lane, prompt }) => {
+    try {
+      const r = await call('/jobs/run', { lane, prompt })
+      return ok(`${r.text}\n\n[ran on ${r.lane}${r.model ? ` / ${r.model}` : ''} in ${(r.ms / 1000).toFixed(1)}s]`)
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'save_output',
+  {
+    title: 'Save to Monday Outputs',
+    description:
+      "Put a finished piece of work (text, markdown or code) on Monday's Outputs page, where the user keeps results. " +
+      'Answers from ask_lane are saved automatically; use this for things you composed yourself.',
+    inputSchema: {
+      title: z.string().max(200).optional().describe('A short title.'),
+      content: z.string().min(1).describe('The content, in markdown.'),
+      prompt: z.string().optional().describe('The request this answers, so the user can see where it came from.'),
+    },
+  },
+  async ({ title, content, prompt }) => {
+    try {
+      const r = await call('/jobs/output', { title, content, prompt })
+      return ok(r.openHuds > 0 ? 'Saved to Monday Outputs.' : 'Recorded in Monday, but no Monday screen is open, so it is not on the Outputs page yet.')
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+const describePlan = (p) =>
+  [
+    `Plan ${p.id} — ${p.status}${p.summary ? `: ${p.summary}` : ''}`,
+    ...(p.error ? [`Problem: ${p.error}`] : []),
+    ...(p.validation?.errors ?? []).map((e) => `Fix: ${e}`),
+    ...(p.validation?.todos ?? []).map((t) => `Needs the user: step ${t.step} ${t.field} — ${t.question}`),
+    ...(p.steps ?? []).map((s) => {
+      const r = p.results?.[s.id]
+      const out = r?.output ? `\n    ${String(r.output).slice(0, 600)}` : ''
+      return `${s.id}. ${s.tool} [${r?.state ?? 'pending'}]${r?.reason ? ` (${r.reason})` : ''}${out}`
+    }),
+  ].join('\n')
+
+server.registerTool(
+  'propose_plan',
+  {
+    title: 'Propose a plan to Monday',
+    description: `Hand Monday a multi-step task. Either give just "task" and Monday's planner writes the steps,
+or give your own "steps". The plan appears on Monday's screen; the USER reviews, edits and approves it there.
+You cannot run it. Use plan_status to follow it.
+Step format: {"id":1,"tool":"run_free","inputs":{"prompt":"..."},"expected":"...","on_failure":"stop"}.
+Tools: run_claude, run_codex, run_antigravity, run_free, run_local (inputs: prompt, optional context),
+save_output (inputs: content, optional title). Pass earlier results with "<stepN.output>" in context.
+Write unknown facts as "TODO: <question>" for the user to fill in.`,
+    inputSchema: {
+      task: z.string().min(1).describe('What the plan should achieve.'),
+      summary: z.string().optional(),
+      steps: z.array(z.record(z.string(), z.any())).optional().describe('Your own steps; omit to let Monday plan.'),
+    },
+  },
+  async ({ task, summary, steps }) => {
+    try {
+      return ok(describePlan(await call('/jobs/plan', { task, summary, steps })) + '\n\nWaiting for the user to approve it on Monday.')
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'plan_status',
+  {
+    title: 'Check a Monday plan',
+    description: 'Read where a plan is: each step, its state, and its output so far.',
+    inputSchema: { id: z.string().min(1) },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ id }) => {
+    try {
+      return ok(describePlan(await call(`/jobs/plan?id=${encodeURIComponent(id)}`)))
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+await server.connect(new StdioServerTransport())
+console.error(`[monday-mcp] ready, forwarding to ${BRIDGE}`)

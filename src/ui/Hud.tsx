@@ -12,6 +12,7 @@ import { Readouts } from './Readouts'
 import { Composer } from './Composer'
 import { OutputsButton } from './Outputs'
 import { ActivityButton } from './Activity'
+import { PlansButton } from './PlanPanel'
 
 /**
  * The frame — modelled on video 2:
@@ -72,6 +73,7 @@ export function Hud({ onSend, onStop }: { onSend: (text: string) => void; onStop
             {phase === 'boot' && bootNote ? bootNote : statusText[phase]}
           </span>
         </span>
+        <PlansButton />
         <ActivityButton />
         <OutputsButton />
       </header>

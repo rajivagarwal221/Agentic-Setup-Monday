@@ -54,6 +54,15 @@ export async function openState(file = join(ROOT, 'monday.db')) {
         ts INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS events_session ON events(session, id);
+      -- Plans: the task, its steps, every step's result, and where it got to.
+      CREATE TABLE IF NOT EXISTS plans (
+        id TEXT PRIMARY KEY,
+        task TEXT NOT NULL,
+        status TEXT NOT NULL,
+        data TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+      );
     `)
     return true
   } catch (err) {
@@ -157,6 +166,27 @@ export function rawLog(session, lane, msg) {
   const prev = queues.get(file) ?? mkdir(dir, { recursive: true }).catch(() => {})
   const next = prev.then(() => appendFile(file, line)).catch(() => {})
   queues.set(file, next)
+}
+
+/** Saves a plan's full state (insert or replace). Best effort, like every write here. */
+export function savePlan(plan) {
+  try {
+    db?.prepare(
+      `INSERT INTO plans (id, task, status, data, created, updated) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data, updated = excluded.updated`,
+    ).run(plan.id, plan.task, plan.status, JSON.stringify(plan), plan.created, Date.now())
+  } catch (err) {
+    console.warn('[monday] could not record plan:', err?.message ?? err)
+  }
+}
+
+/** The newest plans, newest first, as their saved state. */
+export function recentPlans(limit = 20) {
+  if (!db) return []
+  return db
+    .prepare('SELECT data FROM plans ORDER BY updated DESC LIMIT ?')
+    .all(limit)
+    .map((r) => safeParse(r.data))
 }
 
 /**

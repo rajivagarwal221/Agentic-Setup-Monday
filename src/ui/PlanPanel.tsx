@@ -1,0 +1,336 @@
+import { useEffect, useMemo, useState } from 'react'
+import { usePlans, awaiting, PLAN_TOOL_NAMES, ON_FAILURE, type Plan, type PlanStep } from '../lib/plans'
+import { sendPlan } from '../lib/bridge'
+import { useOutputs } from '../lib/outputs'
+import { Markdown } from './Markdown'
+
+/**
+ * The approval screen. A plan arrives as a draft; you read it, fill in any
+ * TODOs, edit steps if you like, then run it all or one step at a time. While
+ * it runs each step shows its state and output; a failed step that asks waits
+ * here for Retry, Skip or Stop. Nothing runs without a click on this screen.
+ */
+
+const TOOL_LABEL: Record<string, string> = {
+  run_claude: 'Claude',
+  run_codex: 'Codex',
+  run_antigravity: 'Antigravity',
+  run_free: 'Free API',
+  run_local: 'Local',
+  save_output: 'Save to Outputs',
+}
+
+const STATUS_LABEL: Record<Plan['status'], string> = {
+  drafting: 'Planning…',
+  draft: 'Waiting for your approval',
+  running: 'Running',
+  paused: 'Paused',
+  waiting: 'A step needs your decision',
+  done: 'Done',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+}
+
+const send = (msg: { type: string } & Record<string, unknown>) =>
+  sendPlan(msg).catch((err) => usePlans.getState().setError(err instanceof Error ? err.message : String(err)))
+
+/** The button in the top strip, with a count of plans waiting on you. */
+export function PlansButton() {
+  const plans = usePlans((s) => s.plans)
+  const open = usePlans((s) => s.open)
+  const pending = awaiting(plans)
+  const newest = Object.values(plans).sort((a, b) => b.updated - a.updated)[0]
+  if (!newest) return null
+  return (
+    <button type="button" className="out-open act-open" onClick={() => open((pending[0] ?? newest).id)} title="Plans">
+      Plans
+      {pending.length > 0 && <span className="out-badge">{pending.length}</span>}
+    </button>
+  )
+}
+
+function StepEditor({
+  step,
+  editable,
+  onChange,
+  result,
+}: {
+  step: PlanStep
+  editable: boolean
+  onChange: (s: PlanStep) => void
+  result?: Plan['results'][string]
+}) {
+  const field = step.tool === 'save_output' ? 'content' : 'prompt'
+  const state = result?.state ?? 'pending'
+  return (
+    <li className={`plan-step plan-${state}`}>
+      <div className="plan-step-head">
+        <span className="plan-num">{step.id}</span>
+        {editable ? (
+          <select
+            className="lane-pick"
+            value={step.tool}
+            aria-label={`Tool for step ${step.id}`}
+            onChange={(e) => {
+              const tool = e.target.value
+              const inputs: Record<string, string> =
+                tool === 'save_output'
+                  ? { content: step.inputs.content ?? step.inputs.context ?? '' }
+                  : { prompt: step.inputs.prompt ?? '' }
+              if (tool !== 'save_output' && step.inputs.context) inputs.context = step.inputs.context
+              onChange({ ...step, tool, inputs })
+            }}
+          >
+            {PLAN_TOOL_NAMES.map((t) => (
+              <option key={t} value={t}>
+                {TOOL_LABEL[t]}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="out-chip">{TOOL_LABEL[step.tool] ?? step.tool}</span>
+        )}
+        <span className="plan-state">{state}</span>
+        {result?.attempts && result.attempts > 1 ? <span className="plan-meta">try {result.attempts}</span> : null}
+        {typeof result?.ms === 'number' && <span className="plan-meta">{(result.ms / 1000).toFixed(1)}s</span>}
+      </div>
+      {editable ? (
+        <textarea
+          className="plan-input"
+          value={step.inputs[field] ?? ''}
+          aria-label={`Step ${step.id} ${field}`}
+          onChange={(e) => onChange({ ...step, inputs: { ...step.inputs, [field]: e.target.value } })}
+          rows={3}
+        />
+      ) : (
+        <p className="plan-text">{step.inputs[field]}</p>
+      )}
+      {step.inputs.context && <p className="plan-ctx">context: {step.inputs.context.slice(0, 160)}</p>}
+      <div className="plan-step-foot">
+        {step.expected && <span>expects: {step.expected}</span>}
+        {step.verify && step.verify.type !== 'non_empty' && (
+          <span>
+            check: {step.verify.type}
+            {step.verify.text ? ` "${step.verify.text}"` : ''}
+            {step.verify.n ? ` ${step.verify.n}` : ''}
+          </span>
+        )}
+        {editable ? (
+          <select
+            className="lane-pick"
+            value={step.on_failure ?? 'stop'}
+            aria-label={`If step ${step.id} fails`}
+            onChange={(e) => onChange({ ...step, on_failure: e.target.value })}
+          >
+            {ON_FAILURE.map((f) => (
+              <option key={f} value={f}>
+                if it fails: {f.replace(/_/g, ' ')}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span>if it fails: {(step.on_failure ?? 'stop').replace(/_/g, ' ')}</span>
+        )}
+      </div>
+      {result?.reason && state !== 'done' && <p className="act-flag act-err">{result.reason}</p>}
+      {result?.output && (
+        <details className="plan-out">
+          <summary>Output{result.reason ? ` · ${result.reason}` : ''}</summary>
+          <Markdown text={result.output} />
+        </details>
+      )}
+    </li>
+  )
+}
+
+export function PlanPanel() {
+  const openId = usePlans((s) => s.openId)
+  const plan = usePlans((s) => (openId ? s.plans[openId] : undefined))
+  const error = usePlans((s) => s.error)
+  const close = () => usePlans.getState().open(null)
+
+  // Local edits until you run or save them; reset whenever the bridge sends a new version.
+  const [steps, setSteps] = useState<PlanStep[]>([])
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const serverSteps = plan?.steps
+  useEffect(() => {
+    setSteps(serverSteps ?? [])
+    setAnswers({})
+  }, [serverSteps])
+
+  useEffect(() => {
+    if (!openId) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !useOutputs.getState().open) close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [openId])
+
+  const editable = plan ? ['draft', 'paused', 'waiting', 'failed'].includes(plan.status) && plan.steps.length > 0 : false
+  const dirty = useMemo(() => JSON.stringify(steps) !== JSON.stringify(plan?.steps ?? []), [steps, plan?.steps])
+  const todos = plan?.validation.todos ?? []
+
+  if (!openId) return null
+  if (!plan) {
+    return (
+      <aside className="act-drawer plan-drawer" aria-label="Plan">
+        <header className="act-head">
+          <h2>Plan</h2>
+          <div className="act-head-acts">
+            <button type="button" className="bl-btn" onClick={close}>
+              Close
+            </button>
+          </div>
+        </header>
+        <div className="act-body">
+          <p className="act-note">This plan is no longer available.</p>
+        </div>
+      </aside>
+    )
+  }
+
+  /** Applies TODO answers and edits, then sends them before any run. */
+  const withAnswers = () =>
+    steps.map((s) => {
+      const filled = { ...s.inputs }
+      for (const t of todos.filter((t) => t.step === s.id)) {
+        const a = answers[`${t.step}:${t.field}`]
+        if (a?.trim()) filled[t.field] = a.trim()
+      }
+      return { ...s, inputs: filled }
+    })
+
+  const save = () => send({ type: 'plan_update', id: plan.id, steps: withAnswers() })
+  const runAs = async (mode: 'all' | 'step') => {
+    if (dirty || Object.values(answers).some((a) => a.trim())) await save()
+    await send({ type: 'plan_run', id: plan.id, mode })
+  }
+  const unanswered = todos.some((t) => !answers[`${t.step}:${t.field}`]?.trim())
+  const blocked = (plan.validation.errors.length > 0 && !dirty) || (todos.length > 0 && unanswered)
+
+  return (
+    <aside className="act-drawer plan-drawer" aria-label="Plan">
+      <span className="pk pk-tl" />
+      <span className="pk pk-bl" />
+      <header className="act-head">
+        <h2>Plan</h2>
+        <span className={`plan-status plan-status-${plan.status}`}>{STATUS_LABEL[plan.status]}</span>
+        <div className="act-head-acts">
+          <button type="button" className="bl-btn" onClick={close} aria-label="Close plan">
+            Close
+          </button>
+        </div>
+      </header>
+
+      <div className="act-body">
+        <div className="plan-task">
+          <span className="act-who">{plan.from === 'hermes' ? 'From Hermes' : 'Task'}</span>
+          <p>{plan.task}</p>
+          {plan.summary && <p className="plan-summary">{plan.summary}</p>}
+        </div>
+
+        {plan.status === 'drafting' && <p className="act-note">The planner is writing the steps. This usually takes under a minute.</p>}
+        {error && (
+          <div className="act-flag act-err" role="alert">
+            {error}
+          </div>
+        )}
+        {plan.error && <div className="act-flag act-err">{plan.error}</div>}
+        {plan.validation.errors.length > 0 && (
+          <div className="act-flag act-err" role="alert">
+            Fix before running:
+            <ul>
+              {plan.validation.errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {todos.length > 0 && editable && (
+          <div className="plan-todos">
+            <div className="act-label">The planner needs these from you</div>
+            {todos.map((t) => (
+              <label key={`${t.step}:${t.field}`} className="plan-todo">
+                <span>
+                  Step {t.step}: {t.question}
+                </span>
+                <input
+                  type="text"
+                  value={answers[`${t.step}:${t.field}`] ?? ''}
+                  onChange={(e) => setAnswers({ ...answers, [`${t.step}:${t.field}`]: e.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+        )}
+
+        {plan.steps.length === 0 && plan.status !== 'drafting' && <p className="act-note">This plan has no steps.</p>}
+        <ol className="plan-steps">
+          {(editable ? steps : plan.steps).map((s, i) => (
+            <StepEditor
+              key={s.id}
+              step={s}
+              editable={editable && plan.results[s.id]?.state !== 'done'}
+              result={plan.results[s.id]}
+              onChange={(next) => setSteps(steps.map((x, j) => (j === i ? next : x)))}
+            />
+          ))}
+        </ol>
+      </div>
+
+      <footer className="plan-foot">
+        {plan.status === 'draft' && (
+          <>
+            <button type="button" className="bl-btn" disabled={blocked} onClick={() => void runAs('all')}>
+              Approve and run
+            </button>
+            <button type="button" className="bl-btn" disabled={blocked} onClick={() => void runAs('step')}>
+              Step by step
+            </button>
+            {dirty && (
+              <button type="button" className="bl-btn" onClick={() => void save()}>
+                Save edits
+              </button>
+            )}
+            <button type="button" className="bl-btn out-danger" onClick={() => void send({ type: 'plan_cancel', id: plan.id })}>
+              Discard
+            </button>
+          </>
+        )}
+        {plan.status === 'paused' && (
+          <>
+            <button type="button" className="bl-btn" disabled={blocked} onClick={() => void runAs('step')}>
+              Next step
+            </button>
+            <button type="button" className="bl-btn" disabled={blocked} onClick={() => void runAs('all')}>
+              Run the rest
+            </button>
+            <button type="button" className="bl-btn out-danger" onClick={() => void send({ type: 'plan_cancel', id: plan.id })}>
+              Stop
+            </button>
+          </>
+        )}
+        {plan.status === 'waiting' && (
+          <>
+            <button type="button" className="bl-btn" onClick={() => void send({ type: 'plan_decide', id: plan.id, choice: 'retry' })}>
+              Retry step
+            </button>
+            <button type="button" className="bl-btn" onClick={() => void send({ type: 'plan_decide', id: plan.id, choice: 'skip' })}>
+              Skip it
+            </button>
+            <button type="button" className="bl-btn out-danger" onClick={() => void send({ type: 'plan_decide', id: plan.id, choice: 'stop' })}>
+              Stop plan
+            </button>
+          </>
+        )}
+        {plan.status === 'running' && (
+          <button type="button" className="bl-btn out-danger" onClick={() => void send({ type: 'plan_cancel', id: plan.id })}>
+            Stop
+          </button>
+        )}
+      </footer>
+    </aside>
+  )
+}

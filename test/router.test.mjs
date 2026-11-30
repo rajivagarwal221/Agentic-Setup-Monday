@@ -91,3 +91,17 @@ test('a cheap turn passes recent exchanges and returns the text', async () => {
   assert.equal(r.text, 'Oui.')
   assert.match(body.messages.at(-1).content, /User: say yes\nMonday: Yes, sir\./)
 })
+
+test('a lane that asks for payment is paused, then comes back', async () => {
+  const { benchOnRefusal } = await import('../bridge/router.mjs')
+  forgetLanes()
+  const { fetcher } = fakeOllama({ models: ['glm-5.3-flash:cloud'] })
+  const before = await route('translate hello into French', { fetcher, env: { PATH: '' } })
+  assert.equal(before.lane, 'local')
+  assert.equal(benchOnRefusal('local', new Error('ollama/glm: 402 Payment Required')), true)
+  const after = await route('translate hello into French', { fetcher, env: { PATH: '' } })
+  assert.notEqual(after.lane, 'local')
+  assert.equal(benchOnRefusal('local', new Error('connection refused')), false)
+  forgetLanes()
+  assert.equal((await route('translate hello into French', { fetcher, env: { PATH: '' } })).lane, 'local')
+})

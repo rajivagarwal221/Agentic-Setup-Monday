@@ -1,0 +1,211 @@
+/**
+ * Plans: a task turned into numbered, typed steps that are checked before
+ * anything runs, approved by you, then executed one step at a time with a
+ * cheap check after each.
+ *
+ *   [{ "id": 1, "tool": "run_free", "inputs": { "prompt": "…" },
+ *      "expected": "a bullet summary", "verify": { "type": "min_length", "n": 200 },
+ *      "on_failure": "stop" },
+ *    { "id": 2, "tool": "run_claude", "inputs": { "prompt": "…", "context": "<step1.output>" },
+ *      "expected": "final answer", "on_failure": "retry_once_then_ask" }]
+ *
+ * The executor never improvises: all thinking happens when the plan is made.
+ * Unknown facts are written as "TODO: <question>" and filled in on the
+ * approval screen, not by more chat. "The model returned" is not success:
+ * every step's output must pass its verifier.
+ */
+
+/** What a step may call. Phase 5 adds files, shell and the browser here. */
+export const PLAN_TOOLS = {
+  run_claude: { lane: 'claude-cli', about: 'Claude (paid plan): hard reasoning, careful writing, web lookups, reading files, final review' },
+  run_codex: { lane: 'codex-cli', about: 'Codex (paid plan): code, scripts, a second opinion from another model family' },
+  run_antigravity: { lane: 'antigravity', about: 'Gemini via Antigravity (paid plan): very long inputs' },
+  run_free: { lane: 'free', about: 'a free-tier API model: summarise, rewrite, classify, draft' },
+  run_local: { lane: 'local', about: 'an Ollama model: quick, cheap language work' },
+  save_output: { lane: null, about: 'put a finished result on the Outputs page' },
+}
+
+const LANE_INPUTS = { prompt: true, context: false }
+export const TOOL_INPUTS = {
+  run_claude: LANE_INPUTS,
+  run_codex: LANE_INPUTS,
+  run_antigravity: LANE_INPUTS,
+  run_free: LANE_INPUTS,
+  run_local: LANE_INPUTS,
+  save_output: { content: true, title: false },
+}
+
+export const ON_FAILURE = ['stop', 'retry_once_then_ask', 'skip', 'ask']
+export const VERIFY_TYPES = ['non_empty', 'contains', 'min_length', 'json']
+export const MAX_STEPS = 12
+
+const REF = /<step(\d+)\.output>/g
+const TODO = /\bTODO\b/
+
+/**
+ * Checks a plan before anything runs. Returns { ok, errors, todos }; todos
+ * are inputs still marked TODO, which block running until filled in.
+ */
+export function validatePlan(steps) {
+  const errors = []
+  const todos = []
+  if (!Array.isArray(steps) || steps.length === 0) return { ok: false, errors: ['the plan has no steps'], todos }
+  if (steps.length > MAX_STEPS) errors.push(`the plan has ${steps.length} steps; the limit is ${MAX_STEPS}`)
+  const seen = new Set()
+  let last = 0
+  for (const [i, step] of steps.entries()) {
+    const where = `step ${step?.id ?? i + 1}`
+    if (!step || typeof step !== 'object') {
+      errors.push(`${where} is not an object`)
+      continue
+    }
+    if (!Number.isInteger(step.id) || step.id < 1) errors.push(`${where}: id must be a positive whole number`)
+    else if (seen.has(step.id)) errors.push(`${where}: id ${step.id} is used twice`)
+    else if (step.id <= last) errors.push(`${where}: ids must increase`)
+    if (Number.isInteger(step.id)) {
+      seen.add(step.id)
+      last = Math.max(last, step.id)
+    }
+    const spec = TOOL_INPUTS[step.tool]
+    if (!spec) {
+      errors.push(`${where}: unknown tool "${step.tool}". Tools: ${Object.keys(TOOL_INPUTS).join(', ')}`)
+      continue
+    }
+    const inputs = step.inputs
+    if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) {
+      errors.push(`${where}: inputs must be an object`)
+      continue
+    }
+    for (const [name, required] of Object.entries(spec)) {
+      const v = inputs[name]
+      if (required && (typeof v !== 'string' || !v.trim())) errors.push(`${where}: missing input "${name}"`)
+      if (v !== undefined && typeof v !== 'string') errors.push(`${where}: input "${name}" must be text`)
+    }
+    for (const name of Object.keys(inputs)) {
+      if (!(name in spec)) errors.push(`${where}: unexpected input "${name}"`)
+    }
+    for (const [name, v] of Object.entries(inputs)) {
+      if (typeof v !== 'string') continue
+      for (const m of v.matchAll(REF)) {
+        const ref = Number(m[1])
+        if (!seen.has(ref) || ref >= step.id) errors.push(`${where}: "${m[0]}" refers to a step that does not come before it`)
+      }
+      if (TODO.test(v)) todos.push({ step: step.id, field: name, question: v.replace(/^.*?\bTODO\b:?\s*/s, '').trim() || v })
+    }
+    if (step.on_failure !== undefined && !ON_FAILURE.includes(step.on_failure))
+      errors.push(`${where}: on_failure must be one of ${ON_FAILURE.join(', ')}`)
+    if (step.verify !== undefined) {
+      const v = step.verify
+      if (!v || !VERIFY_TYPES.includes(v.type)) errors.push(`${where}: verify.type must be one of ${VERIFY_TYPES.join(', ')}`)
+      else if (v.type === 'contains' && (typeof v.text !== 'string' || !v.text)) errors.push(`${where}: verify "contains" needs text`)
+      else if (v.type === 'min_length' && !(Number.isInteger(v.n) && v.n > 0)) errors.push(`${where}: verify "min_length" needs a positive n`)
+    }
+    if (step.expected !== undefined && typeof step.expected !== 'string') errors.push(`${where}: expected must be text`)
+  }
+  return { ok: errors.length === 0 && todos.length === 0, errors, todos }
+}
+
+/** The cheap check after a step. Returns { ok, reason }. */
+export function verifyOutput(step, output) {
+  const text = typeof output === 'string' ? output.trim() : ''
+  const v = step.verify ?? { type: 'non_empty' }
+  if (!text) return { ok: false, reason: 'the step produced nothing' }
+  switch (v.type) {
+    case 'contains':
+      return text.toLowerCase().includes(String(v.text).toLowerCase())
+        ? { ok: true, reason: `contains "${v.text}"` }
+        : { ok: false, reason: `does not contain "${v.text}"` }
+    case 'min_length':
+      return text.length >= v.n ? { ok: true, reason: `${text.length} characters` } : { ok: false, reason: `only ${text.length} of ${v.n} characters` }
+    case 'json': {
+      const body = text.replace(/^```(?:json)?\s*|\s*```$/g, '')
+      try {
+        JSON.parse(body)
+        return { ok: true, reason: 'valid JSON' }
+      } catch {
+        return { ok: false, reason: 'not valid JSON' }
+      }
+    }
+    default:
+      return { ok: true, reason: 'not empty' }
+  }
+}
+
+/** Fills <stepN.output> references from earlier results. */
+export function resolveInputs(inputs, outputs) {
+  const out = {}
+  for (const [k, v] of Object.entries(inputs ?? {})) {
+    out[k] = typeof v === 'string' ? v.replace(REF, (_, n) => outputs[Number(n)] ?? '') : v
+  }
+  return out
+}
+
+/** What a lane step actually sends: the context first, then the instruction. */
+export function stepPrompt(inputs) {
+  return inputs.context ? `Context:\n${inputs.context}\n\nTask:\n${inputs.prompt}` : inputs.prompt
+}
+
+/** The JSON schema the planner's answer must match (Agent SDK outputFormat). */
+export const PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    summary: { type: 'string' },
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          tool: { type: 'string', enum: Object.keys(PLAN_TOOLS) },
+          inputs: {
+            type: 'object',
+            properties: { prompt: { type: 'string' }, context: { type: 'string' }, content: { type: 'string' }, title: { type: 'string' } },
+            additionalProperties: false,
+          },
+          expected: { type: 'string' },
+          verify: {
+            type: 'object',
+            properties: { type: { type: 'string', enum: VERIFY_TYPES }, text: { type: 'string' }, n: { type: 'integer' } },
+            required: ['type'],
+            additionalProperties: false,
+          },
+          on_failure: { type: 'string', enum: ON_FAILURE },
+        },
+        required: ['id', 'tool', 'inputs', 'expected', 'on_failure'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['summary', 'steps'],
+  additionalProperties: false,
+}
+
+/** The planner's instructions, with the lanes that can actually run now. */
+export function plannerPrompt(task, available) {
+  const tools = Object.entries(PLAN_TOOLS)
+    .filter(([, t]) => t.lane === null || available.has(t.lane))
+    .map(([name, t]) => `- ${name}: ${t.about}`)
+    .join('\n')
+  return `Turn this task into a short plan that another program will execute step by step, without improvising.
+
+Task:
+${task}
+
+Tools available now:
+${tools}
+
+Rules:
+- At most 8 steps. Fewer is better. ids start at 1 and increase.
+- Every lane step's "prompt" must be complete on its own: the model running it sees nothing else.
+  To pass an earlier result along, put "<stepN.output>" in "context" (or in "content" for save_output).
+- Save the user's paid plans: plain language work (summarise, rewrite, classify, draft) goes to run_free or
+  run_local when available; run_claude for hard reasoning, the web or files; run_codex for code;
+  run_antigravity only for very long inputs.
+- If you need a fact only the user knows, write the input as "TODO: <question>". Do not guess.
+- "expected" says in a few words what a good output looks like. Add "verify" when a cheap check fits:
+  {"type":"contains","text":"..."}, {"type":"min_length","n":200} or {"type":"json"}; otherwise omit it.
+- on_failure: "stop" for steps later ones depend on, "retry_once_then_ask" for flaky model steps,
+  "skip" for nice-to-have steps.
+- End with save_output when the result is something the user will keep.
+- "summary" is one sentence describing the plan.`
+}

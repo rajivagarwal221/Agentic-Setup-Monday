@@ -3,6 +3,8 @@ import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 import { ingestEvent, type MondayEvent } from './activity'
 import { useLanes, type Lane } from './lanes'
+import { saveReply } from './outputs'
+import { usePlans, type Plan } from './plans'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -40,6 +42,9 @@ type Frame = {
   model?: string
   event?: MondayEvent
   lanes?: Lane[]
+  output?: { prompt?: string; text?: string; lane?: string; model?: string }
+  plan?: Plan
+  plans?: Plan[]
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -202,6 +207,17 @@ function dispatch(ws: WebSocket) {
           by: String(d.by ?? ''),
         })
       }
+    } else if (msg.type === 'output' && msg.output?.text) {
+      // A job Hermes ran through the bridge (bridge/jobs.mjs) finished: it
+      // belongs on the Outputs page like any reply said to the HUD.
+      const o = msg.output
+      saveReply({ prompt: o.prompt ?? '', text: o.text ?? '', lane: o.lane ?? 'hermes', model: o.model ?? 'hermes' })
+    } else if (msg.type === 'plan' && msg.plan) {
+      usePlans.getState().upsert(msg.plan)
+    } else if (msg.type === 'plans' && Array.isArray(msg.plans)) {
+      usePlans.getState().replaceAll(msg.plans)
+    } else if (msg.type === 'plan_error') {
+      usePlans.getState().setError(msg.message ?? 'The plan request failed.')
     } else if (msg.type === 'lanes' && Array.isArray(msg.lanes)) {
       useLanes.getState().setLanes(msg.lanes)
     } else if (msg.type === 'panel' && msg.panel) {
@@ -516,6 +532,15 @@ export function cancel(): void {
     socket.send(JSON.stringify({ type: 'interrupt' }))
   }
   pending?.finish()
+}
+
+/**
+ * A request from the approval screen: plan_create, plan_update, plan_run,
+ * plan_next, plan_decide or plan_cancel. The answer arrives as a 'plan' frame.
+ */
+export async function sendPlan(msg: { type: string } & Record<string, unknown>): Promise<void> {
+  const ws = await connect()
+  ws.send(JSON.stringify(msg))
 }
 
 /** The older name for `cancel()`. */
