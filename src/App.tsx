@@ -5,6 +5,8 @@ import { Boot } from './ui/Boot'
 import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
 import { Outputs } from './ui/Outputs'
+import { Activity } from './ui/Activity'
+import { useActivity } from './lib/activity'
 import { useOutputs, saveReply } from './lib/outputs'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
@@ -284,17 +286,30 @@ export default function App() {
       phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
 
     silence()
-    if (wasBusy) {
-      // Abandon the answer in flight. The turn counter moves in respond()'s
-      // replacement; bumping it here covers the case where nothing replaces it.
-      turn.current++
-      interrupt()
-      store.getState().setActiveTool(null)
-      music.working(false)
-      sfx.duck(false)
-      music.duck(false)
-    }
+    if (wasBusy) abandonTurn()
     store.getState().setPhase('listening')
+  }
+
+  /**
+   * Abandon the answer in flight. The turn counter moves in respond()'s
+   * replacement; bumping it here covers the case where nothing replaces it.
+   */
+  const abandonTurn = () => {
+    turn.current++
+    interrupt()
+    store.getState().setActiveTool(null)
+    music.working(false)
+    sfx.duck(false)
+    music.duck(false)
+  }
+
+  /** The Stop button: the same cut as talking over him, then back to listening. */
+  const stop = () => {
+    const phase = store.getState().phase
+    if (phase !== 'thinking' && phase !== 'tooling' && phase !== 'speaking') return
+    silence()
+    abandonTurn()
+    listen(AWAIT_SPEECH_MS)
   }
 
   const onUtterance = (text: string) => {
@@ -590,7 +605,7 @@ export default function App() {
       // The Outputs page owns the keyboard while it is open (Esc closes it).
       // Without this, Esc behind it would also stand Monday down and a stray
       // V would switch his voice while you were reading.
-      if (useOutputs.getState().open) return
+      if (useOutputs.getState().open || useActivity.getState().open) return
 
       // V auditions the next British voice installed on this machine. Which
       // ones exist varies per Mac, so hearing them beats trusting a ranking.
@@ -718,9 +733,11 @@ export default function App() {
           silence()
           void respond(text)
         }}
+        onStop={stop}
       />
       <Boot />
       <Diagnostics />
+      <Activity />
       <Outputs />
       <Ignition onStart={() => void powerOn()} />
     </>

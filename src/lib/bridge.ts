@@ -1,6 +1,7 @@
 import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
+import { ingestEvent, type MondayEvent } from './activity'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -36,6 +37,7 @@ type Frame = {
   when?: string
   servers?: Array<string | { name?: string }>
   model?: string
+  event?: MondayEvent
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -184,6 +186,11 @@ function dispatch(ws: WebSocket) {
       if (typeof msg.model === 'string') model = msg.model
       onServers?.(servers)
       firstReady.resolve()
+    } else if (msg.type === 'event' && msg.event) {
+      // The bridge's typed record of the turn, for the Activity drawer. Not
+      // tied to a pending ask: it describes every turn, including ones
+      // this page has already abandoned.
+      ingestEvent(msg.event)
     } else if (msg.type === 'panel' && msg.panel) {
       onPanel?.(msg.panel)
     } else if (msg.type === 'blade' && msg.blade) {

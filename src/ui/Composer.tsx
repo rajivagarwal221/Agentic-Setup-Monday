@@ -9,12 +9,14 @@ import { useStore } from '../store'
  * Shift+Enter is a new line. It grows to five lines and then scrolls, which is
  * what a reply pasted in from the Outputs page needs.
  */
-export function Composer({ onSend }: { onSend: (text: string) => void }) {
+export function Composer({ onSend, onStop }: { onSend: (text: string) => void; onStop: () => void }) {
   const draft = useStore((s) => s.draft)
   const setDraft = useStore((s) => s.setDraft)
   const phase = useStore((s) => s.phase)
   const box = useRef<HTMLTextAreaElement>(null)
   const ready = phase !== 'offline' && phase !== 'boot'
+  // Stop is offered whenever a turn is in flight, typed or spoken.
+  const busy = phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
 
   // Auto-grow to the content, capped by max-height in CSS.
   useEffect(() => {
@@ -55,6 +57,11 @@ export function Composer({ onSend }: { onSend: (text: string) => void }) {
           }
         }}
       />
+      {busy && (
+        <button type="button" className="bl-btn composer-stop" onClick={onStop} title="Stop the answer in progress">
+          Stop
+        </button>
+      )}
       <button type="submit" className="bl-btn" disabled={!ready || !draft.trim()}>
         Send
       </button>

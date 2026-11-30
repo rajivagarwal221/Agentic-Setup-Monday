@@ -3397,3 +3397,150 @@ kbd {
   .hud.v2 .composer { bottom: 128px; }
   .hud.v2 .v2-caption { bottom: 184px; }
 }
+
+/* ---------------------------------------------------------------------------
+   Activity drawer
+
+   A right-hand sheet above the HUD (z 88) and below the Outputs page (z 90),
+   so opening Outputs from the top strip still covers it. Pinned to the
+   interface lavender like Outputs: it is a record, not a live phase light.
+   --------------------------------------------------------------------------- */
+
+.out-open.act-open { margin-left: 10px; }
+
+.act-drawer {
+  --accent: var(--interface);
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 100vw);
+  z-index: 88;
+  display: flex;
+  flex-direction: column;
+  color: var(--accent);
+  background:
+    radial-gradient(ellipse at top right, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%),
+    rgba(10, 8, 32, 0.95);
+  border-left: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.act-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 18px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.act-head h2 {
+  margin: 0;
+  font: 600 13px 'JetBrains Mono', monospace;
+  letter-spacing: 0.36em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--accent) 88%, white);
+}
+.act-head-acts { margin-left: auto; display: flex; gap: 6px; }
+
+.act-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 18px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.act-note { margin: 8px 0; color: #ddd6ff; opacity: 0.7; line-height: 1.6; text-transform: none; letter-spacing: 0.02em; font-size: 12px; }
+
+.act-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 4%, rgba(12, 9, 34, 0.6));
+}
+.act-time { font-family: 'JetBrains Mono', monospace; font-size: 9px; opacity: 0.5; letter-spacing: 0.14em; }
+
+.act-you { display: flex; gap: 10px; align-items: baseline; }
+.act-who { flex: 0 0 auto; font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 0.22em; opacity: 0.55; }
+.act-you-text {
+  color: #f1edff;
+  font-size: 13px;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.act-route { display: flex; gap: 8px; align-items: center; }
+.act-route-model { font-family: 'JetBrains Mono', monospace; font-size: 10px; opacity: 0.6; letter-spacing: 0.04em; }
+
+.act-text { font-size: 12.5px; }
+.act-live::after {
+  content: '▍';
+  margin-left: 2px;
+  animation: v2-pulse 1s steps(2) infinite;
+}
+
+.act-tool {
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  background: rgba(4, 3, 14, 0.45);
+}
+.act-tool summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  cursor: pointer;
+  list-style: none;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+.act-tool summary::-webkit-details-marker { display: none; }
+.act-tool summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.act-tool-name { color: #f1edff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.act-tool-state { font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase; opacity: 0.6; }
+.act-tool-running .act-tool-mark { animation: v2-pulse 1.2s ease-in-out infinite; display: inline-block; }
+.act-tool-error { border-color: rgba(255, 138, 107, 0.45); }
+.act-tool-error .act-tool-mark, .act-tool-error .act-tool-state { color: #ff8a6b; opacity: 1; }
+.act-tool-body { padding: 4px 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.act-label { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: 0.22em; text-transform: uppercase; opacity: 0.55; }
+.act-pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px;
+  background: rgba(0, 0, 0, 0.4);
+  color: #ddd6ff;
+  font: 11px/1.45 'JetBrains Mono', monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.act-usage { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; opacity: 0.55; letter-spacing: 0.06em; }
+.act-flag { font-size: 11px; padding: 6px 8px; text-transform: none; letter-spacing: 0.02em; }
+.act-stopped { color: #ffd68a; border: 1px solid rgba(255, 214, 138, 0.35); align-self: flex-start; letter-spacing: 0.2em; text-transform: uppercase; font-size: 9px; }
+.act-err { color: #ff8a6b; border: 1px solid rgba(255, 138, 107, 0.4); }
+.act-link { appearance: none; background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+
+/* Stop sits beside Send while Monday is busy. */
+.composer .bl-btn.composer-stop { color: #ffd68a; border-color: rgba(255, 214, 138, 0.4); }
+.composer .bl-btn.composer-stop:hover { background: rgba(255, 214, 138, 0.12); }
+
+@media (max-width: 520px) {
+  .act-head { padding: 14px 14px 10px; }
+  .act-body { padding: 10px 14px 24px; }
+}

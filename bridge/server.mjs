@@ -32,6 +32,17 @@ import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
 import { probeUrl, renderPage } from './page.mjs'
 import {
+  openState,
+  startSession,
+  endSession,
+  linkAgentSession,
+  logEvent,
+  rawLog,
+  resultText,
+  recentSessions,
+  sessionEvents,
+} from './state.mjs'
+import {
   builtinTools,
   checkToolUse,
   decideTool as decidePolicy,
@@ -774,6 +785,12 @@ function corsFor(req) {
 // One HTTP server for both the speech proxy and the WebSocket upgrade.
 const http = await import('node:http')
 
+// The SQLite event log. Best effort: if it cannot open, the bridge still runs.
+await openState()
+
+/** The one lane this bridge runs today. The router (phase 3) will add more. */
+const LANE = 'claude-cli'
+
 const handleRequest = async (req, res) => {
   if (!hostAllowed(req.headers.host)) {
     console.warn(`[monday] refused http request for host ${req.headers.host ?? '(none)'}`)
@@ -791,6 +808,21 @@ const handleRequest = async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, cors)
     return res.end()
+  }
+
+  // Read-only replay of the event log, for the Activity drawer and audits.
+  // Behind the same host and origin checks as every other route, and the
+  // server only listens on loopback.
+  if (req.method === 'GET' && (req.url === '/history' || req.url?.startsWith('/history?'))) {
+    const q = new URL(req.url, 'http://x').searchParams
+    const session = q.get('session')
+    const limit = Math.min(Math.max(Number(q.get('limit')) || 300, 1), 2000)
+    const body =
+      q.get('events') === '1'
+        ? { events: sessionEvents(session && /^[\w-]{1,64}$/.test(session) ? session : null, limit) }
+        : { sessions: recentSessions(Math.min(limit, 100)) }
+    res.writeHead(200, { ...cors, 'content-type': 'application/json' })
+    return res.end(JSON.stringify(body))
   }
 
   if (req.method === 'GET' && req.url === '/health') {
@@ -1237,6 +1269,36 @@ wss.on('connection', (socket) => {
   const sendTurn = (msg) => send({ ...msg, ask: answering })
 
   /**
+   * Monday events: the normalized record of a turn, as typed regions the UI
+   * can render (user_message, routing_decision, assistant_text, tool_use,
+   * tool_result, usage, error, cancelled). Each one is written to SQLite and
+   * pushed to the browser. They form a tree: a tool_result's parent is its
+   * tool_use, and a subagent's events hang off the tool call that started it.
+   *
+   * These ride alongside the older 'text'/'tool'/'done' frames rather than
+   * replacing them, so the voice loop keeps working exactly as before.
+   */
+  const sessionId = startSession({ lane: LANE, model: MODEL })
+  const emit = (type, data, parent = null) => {
+    send({ type: 'event', event: logEvent(sessionId, { turn: answering, parent, type, data }) })
+  }
+
+  /** Text streams in per content block. Deltas go to the browser live and
+   *  unrecorded; the finished block is recorded once, under the same key. */
+  let messageSeq = 0
+  const textBlocks = new Map()
+  const loggedToolUses = new Set()
+  const flushText = (key) => {
+    const block = textBlocks.get(key)
+    if (!block) return
+    textBlocks.delete(key)
+    if (block.text) emit('assistant_text', { key, text: block.text }, block.parent)
+  }
+  const flushAllText = () => {
+    for (const key of [...textBlocks.keys()]) flushText(key)
+  }
+
+  /**
    * Asking the browser for something and waiting for the answer.
    *
    * Every other tool here pushes — a panel, a blade, a retint — and never needs
@@ -1473,10 +1535,96 @@ wss.on('connection', (socket) => {
     },
   })
 
+  /**
+   * The Claude lane's normalizer: one raw SDK message in, zero or more Monday
+   * events out. Kept apart from the voice frames below so the two can be read
+   * and changed independently.
+   */
+  function normalize(msg) {
+    const parent = msg.parent_tool_use_id ?? null
+    switch (msg.type) {
+      case 'stream_event': {
+        const ev = msg.event
+        if (ev?.type === 'message_start') messageSeq++
+        const key = `${parent ?? 'main'}:${messageSeq}:${ev?.index}`
+        if (ev?.type === 'content_block_start' && ev.content_block?.type === 'text') {
+          textBlocks.set(key, { text: '', parent })
+        } else if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
+          const block = textBlocks.get(key) ?? { text: '', parent }
+          block.text += ev.delta.text
+          textBlocks.set(key, block)
+          send({
+            type: 'event',
+            event: {
+              id: null,
+              live: true,
+              turn: answering,
+              parent,
+              type: 'assistant_text',
+              data: { key, delta: ev.delta.text },
+              ts: Date.now(),
+            },
+          })
+        } else if (ev?.type === 'content_block_stop') {
+          flushText(key)
+        }
+        break
+      }
+      case 'assistant':
+        // The complete message carries each tool call's full input, which the
+        // stream only delivers in fragments.
+        for (const block of msg.message?.content ?? msg.content ?? []) {
+          if (block?.type === 'tool_use' && block.id && !loggedToolUses.has(block.id)) {
+            loggedToolUses.add(block.id)
+            emit('tool_use', { id: block.id, name: block.name, input: block.input ?? {} }, parent)
+          }
+        }
+        break
+      case 'user': {
+        const blocks = msg.message?.content
+        if (!Array.isArray(blocks)) break
+        for (const block of blocks) {
+          if (block?.type === 'tool_result') {
+            emit(
+              'tool_result',
+              { tool_use_id: block.tool_use_id, is_error: block.is_error === true, ...resultText(block.content) },
+              block.tool_use_id ?? parent,
+            )
+          }
+        }
+        break
+      }
+      case 'result':
+        flushAllText()
+        if (msg.subtype !== 'success' && cancelledAsk !== null && cancelledAsk === answering) {
+          emit('cancelled', {})
+        } else if (msg.subtype !== 'success') {
+          emit('error', {
+            message: RESULT_FAILURES[msg.subtype] ?? RESULT_FAILURES.default,
+            subtype: msg.subtype,
+          })
+        }
+        emit('usage', {
+          in: msg.usage?.input_tokens ?? null,
+          out: msg.usage?.output_tokens ?? null,
+          cacheRead: msg.usage?.cache_read_input_tokens ?? null,
+          ms: msg.duration_ms ?? null,
+          costUsd: msg.total_cost_usd ?? null,
+        })
+        loggedToolUses.clear()
+        break
+      case 'system':
+        if (msg.subtype === 'init' && msg.session_id) linkAgentSession(sessionId, msg.session_id)
+        break
+    }
+  }
+
   // Pump the session's output stream to the browser for as long as it lives.
   ;(async () => {
     try {
       for await (const msg of session) {
+        rawLog(sessionId, LANE, msg)
+        normalize(msg)
         if (process.env.JARVIS_DEBUG === '1') {
           console.log(
             '[msg]',
@@ -1592,6 +1740,8 @@ wss.on('connection', (socket) => {
       }
     } catch (err) {
       console.error('[monday] session error:', err)
+      flushAllText()
+      emit('error', { message: String(err?.message ?? err) })
       send({ type: 'error', message: String(err?.message ?? err) })
       // The stream is finished either way — nothing will ever be read from it
       // again. Leaving the socket open would leave the client believing it has
@@ -1630,6 +1780,13 @@ wss.on('connection', (socket) => {
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
         answering = id
+        emit('user_message', { text })
+        emit('routing_decision', {
+          lane: LANE,
+          model: MODEL,
+          reason: 'Claude is the only lane until the router lands.',
+          ms: 0,
+        })
         if (deliver) {
           const resolve = deliver
           deliver = null
@@ -1668,6 +1825,7 @@ wss.on('connection', (socket) => {
 
   socket.on('close', () => {
     console.log('[monday] client disconnected')
+    endSession(sessionId)
     closed = true
     deliver?.(null)
     session.close?.()

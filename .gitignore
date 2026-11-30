@@ -25,3 +25,7 @@ dist-ssr
 
 # Copied out of node_modules by scripts/start.mjs — 34MB of build output.
 public/mediapipe/
+
+# Monday: secrets and the local event log (bridge/state.mjs)
+.env
+data/
