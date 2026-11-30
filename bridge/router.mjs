@@ -1,6 +1,5 @@
-import { existsSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
 import { complete, configured, providers } from './models.mjs'
+import { findCli } from './clis.mjs'
 
 /**
  * The router: which lane answers a turn.
@@ -15,8 +14,13 @@ import { complete, configured, providers } from './models.mjs'
  *   claude-cli  the Agent SDK session: tools, memory of the conversation, voice persona
  *   local       an Ollama model on this laptop: free, offline, private
  *   free        a free-tier API (Groq, Gemini API, OpenRouter …) whose key is in .env.local
- *   gemini-cli  Gemini CLI: listed, but Google no longer serves it on a personal login
- *   codex-cli   Codex CLI on your ChatGPT login (wired once installed and its flags checked)
+ *   antigravity Antigravity CLI (agy) on your Google login: very long inputs, a second opinion
+ *   codex-cli   Codex CLI on your ChatGPT login: a second coding agent, a second opinion
+ *
+ * The two CLI lanes draw on paid plans too, so auto-routing only ever sends
+ * them work Claude would struggle with (very long inputs); otherwise they are
+ * picked by hand. Gemini CLI itself refuses personal Google logins as of
+ * 2026-11-30, which is why Antigravity carries Gemini here.
  *
  * A cheap lane answers without tools and without the agent's memory, so the
  * bridge hands it the last few exchanges explicitly and tells Claude about
@@ -42,9 +46,14 @@ const SMALL_TALK = /^(hi|hello|hey|thanks|thank you|good (morning|afternoon|even
  * Pure rule-based routing, exported for tests. `available` is the set of lane
  * ids that can run right now.
  */
+/** Above this, an input is long enough to be worth a long-context lane. */
+export const LONG_INPUT = 8_000
+
 export function ruleRoute(text, available) {
   const t = String(text ?? '').trim()
   const cheapest = available.has('local') ? 'local' : available.has('free') ? 'free' : null
+  if (t.length > LONG_INPUT && available.has('antigravity'))
+    return { lane: 'antigravity', reason: 'very long input; long-context lane' }
   if (t.includes('```') || t.length > 600 || /^Context \(/.test(t))
     return { lane: 'claude-cli', reason: 'long or carries attached context' }
   if (NEEDS_CLAUDE.test(t)) return { lane: 'claude-cli', reason: 'needs tools, the web or the machine' }
@@ -56,16 +65,6 @@ export function ruleRoute(text, available) {
 }
 
 /* ------------------------------------------------------------- discovery */
-
-/** True when an executable of this name is on PATH (Windows adds .cmd/.exe/.ps1). */
-export function onPath(name, env = process.env) {
-  const exts = process.platform === 'win32' ? ['.cmd', '.exe', '.ps1', ''] : ['']
-  for (const dir of String(env.PATH ?? env.Path ?? '').split(delimiter)) {
-    if (!dir) continue
-    for (const ext of exts) if (existsSync(join(dir, name + ext))) return true
-  }
-  return false
-}
 
 async function ollamaModels(fetcher = fetch) {
   try {
@@ -102,8 +101,8 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
   const pulled = await ollamaModels(fetcher)
   const localModel = env.MONDAY_LOCAL_MODEL || pulled[0] || null
   const free = freeProvider(env)
-  const gemini = onPath('gemini', env)
-  const codex = onPath('codex', env)
+  const agy = findCli('agy', env)
+  const codex = findCli('codex', env)
   const list = [
     { id: 'claude-cli', label: 'Claude', model: claudeModel, available: true, why: 'Agent SDK on your Claude login' },
     {
@@ -127,23 +126,18 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
       why: free ? `${free.provider} free tier` : 'add a key and a model to .env.local, e.g. GROQ_API_KEY and GROQ_MODEL',
     },
     {
-      id: 'gemini-cli',
-      label: 'Gemini CLI',
-      model: null,
-      available: false,
-      // Checked 2026-11-30: Gemini CLI 0.71 refuses personal Google logins
-      // ("no longer supported for Gemini Code Assist for individuals"). A free
-      // AI Studio key on the Free API lane is the supported route to Gemini.
-      why: gemini
-        ? 'Google refuses personal logins for the CLI; use GEMINI_API_KEY on the Free API lane'
-        : 'not installed; use GEMINI_API_KEY on the Free API lane',
+      id: 'antigravity',
+      label: 'Antigravity',
+      model: env.MONDAY_AGY_MODEL || 'default',
+      available: Boolean(agy),
+      why: agy ? 'agy on your Google login (read-only)' : 'not installed (agy)',
     },
     {
       id: 'codex-cli',
-      label: 'Codex CLI',
-      model: null,
-      available: false,
-      why: codex ? 'installed; lane not wired until its flags are checked' : 'not installed',
+      label: 'Codex',
+      model: env.MONDAY_CODEX_MODEL || 'default',
+      available: Boolean(codex),
+      why: codex ? 'Codex on your ChatGPT login (read-only)' : 'not installed (codex)',
     },
   ]
   lanesCache = { at: Date.now(), list }
@@ -215,9 +209,10 @@ export async function route(text, { override = null, env = process.env, fetcher 
   // never for something the rules already know needs Claude.
   const rules = ruleRoute(text, ids)
   const routerModel = env.MONDAY_ROUTER_MODEL || all.find((l) => l.id === 'local')?.model
-  if (avail.length > 1 && ids.has('local') && routerModel && rules.lane !== 'claude-cli') {
+  const routable = avail.filter((l) => l.id === 'claude-cli' || l.id === 'local' || l.id === 'free')
+  if (routable.length > 1 && ids.has('local') && routerModel && rules.lane !== 'claude-cli' && rules.lane !== 'antigravity') {
     try {
-      const r = await ollamaRoute(text, avail, routerModel, fetcher)
+      const r = await ollamaRoute(text, routable, routerModel, fetcher)
       return pick(r.lane, r.reason, 'ollama')
     } catch {
       /* fall through to the rules */

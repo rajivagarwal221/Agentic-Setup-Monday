@@ -43,6 +43,16 @@ import {
   sessionEvents,
 } from './state.mjs'
 import { lanes as laneList, route, runCheap } from './router.mjs'
+import { runCliLane } from './clis.mjs'
+
+/** Lanes that run as a frontier CLI subprocess rather than an HTTP model. */
+const CLI_LANES = new Set(['codex-cli', 'antigravity'])
+
+/** Framing for a CLI lane: it sees nothing of the conversation but what we send. */
+const CLI_PREAMBLE =
+  'You are answering on behalf of MONDAY, a voice assistant. Your reply is read aloud: keep it short and ' +
+  'spoken, with no links and no markdown except a fenced block when code is essential. You are read-only: ' +
+  'do not modify files or run commands.'
 import {
   builtinTools,
   checkToolUse,
@@ -1337,18 +1347,46 @@ wss.on('connection', (socket) => {
     }
   }
 
-  /** One turn on the local or free lane. Falls back to Claude if it fails. */
+  /** One CLI lane turn, streamed into the same events and voice frames. */
+  const cliTurn = async (decision, text, signal) => {
+    const key = `cli:${answering}`
+    const context = recent
+      .slice(-4)
+      .map((h) => `User: ${h.q}\nMonday: ${h.a}`)
+      .join('\n\n')
+    const prompt = `${CLI_PREAMBLE}\n\n${context ? `Earlier in this conversation:\n${context}\n\n` : ''}User: ${text}`
+    const r = await runCliLane(decision.lane, prompt, {
+      signal,
+      on: {
+        raw: (ev) => rawLog(sessionId, decision.lane, ev),
+        delta: (d) => {
+          send({
+            type: 'event',
+            event: { id: null, live: true, turn: answering, parent: null, type: 'assistant_text', data: { key, delta: d }, ts: Date.now() },
+          })
+          sendTurn({ type: 'text', delta: d })
+        },
+        toolUse: (id, name, input) => emit('tool_use', { id, name, input }),
+        toolResult: (id, res, isError) => emit('tool_result', { tool_use_id: id, is_error: isError, ...res }, id),
+      },
+    })
+    return { text: r.text, key, usage: r.usage, streamed: true }
+  }
+
+  /** One turn on a non-agent lane (local, free, or a CLI). Falls back to Claude if it fails. */
   const cheapTurn = async (decision, text) => {
     const ctrl = new AbortController()
     cheapAbort = ctrl
     const started = Date.now()
     try {
-      const r = await runCheap(decision, text, recent, { signal: ctrl.signal })
+      const r = CLI_LANES.has(decision.lane)
+        ? await cliTurn(decision, text, ctrl.signal)
+        : { ...(await runCheap(decision, text, recent, { signal: ctrl.signal })), key: `cheap:${answering}`, usage: null, streamed: false }
       if (ctrl.signal.aborted) throw new Error('aborted')
-      emit('assistant_text', { key: `cheap:${answering}`, text: r.text })
-      sendTurn({ type: 'text', delta: r.text })
+      emit('assistant_text', { key: r.key, text: r.text })
+      if (!r.streamed) sendTurn({ type: 'text', delta: r.text })
       sendTurn({ type: 'done', text: r.text, costUsd: 0 })
-      emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+      emit('usage', { in: r.usage?.in ?? null, out: r.usage?.out ?? null, cacheRead: r.usage?.cacheRead ?? null, ms: Date.now() - started, costUsd: null })
       remember(text, r.text)
       unseen.push({ q: text, a: r.text })
       if (unseen.length > 4) unseen.shift()
