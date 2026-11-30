@@ -3,8 +3,9 @@ import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 import { ingestEvent, type MondayEvent } from './activity'
 import { useLanes, type Lane } from './lanes'
-import { saveReply } from './outputs'
 import { usePlans, type Plan } from './plans'
+import { useHandoffs, type Handoff } from './handoffs'
+import { saveReply, useOutputs, type OutputType } from './outputs'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -45,6 +46,11 @@ type Frame = {
   output?: { prompt?: string; text?: string; lane?: string; model?: string }
   plan?: Plan
   plans?: Plan[]
+  handoff?: Handoff
+  handoffs?: Handoff[]
+  watch?: { clipboardPaused: boolean }
+  clipboardPaused?: boolean
+  file?: { name: string; mime: string; type: OutputType; content: string; prompt: string; lane: string; model: string }
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -216,6 +222,27 @@ function dispatch(ws: WebSocket) {
       usePlans.getState().upsert(msg.plan)
     } else if (msg.type === 'plans' && Array.isArray(msg.plans)) {
       usePlans.getState().replaceAll(msg.plans)
+    } else if (msg.type === 'handoff' && msg.handoff) {
+      useHandoffs.getState().upsert(msg.handoff)
+    } else if (msg.type === 'handoffs' && Array.isArray(msg.handoffs)) {
+      useHandoffs.getState().replaceAll(msg.handoffs, msg.watch)
+    } else if (msg.type === 'handoff_watch' && typeof msg.clipboardPaused === 'boolean') {
+      useHandoffs.getState().setWatch({ clipboardPaused: msg.clipboardPaused })
+    } else if (msg.type === 'toast' && msg.text) {
+      useOutputs.getState().say(msg.text)
+    } else if (msg.type === 'output_file' && msg.file) {
+      // A download brought back by the Downloads watcher (bridge/handoffs.mjs).
+      const f = msg.file
+      useOutputs.getState().add({
+        type: f.type,
+        title: f.name,
+        prompt: f.prompt,
+        content: f.content,
+        lane: f.lane,
+        model: f.model,
+        mime: f.mime,
+        name: f.name,
+      })
     } else if (msg.type === 'plan_error') {
       usePlans.getState().setError(msg.message ?? 'The plan request failed.')
     } else if (msg.type === 'lanes' && Array.isArray(msg.lanes)) {

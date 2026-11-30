@@ -21,6 +21,7 @@ Phone / Telegram ──> Hermes (brain: an Ollama cloud or free API model)
 | `save_output(title, content, prompt)` | Puts something Hermes wrote on Monday's Outputs page |
 | `propose_plan(task, steps?)` | Hands Monday a multi-step task. Monday's planner writes the steps (or Hermes gives its own); **you** approve it on Monday's screen. Hermes cannot run a plan |
 | `plan_status(id)` | Each step's state and output so far |
+| `handoff(app, prompt)` | Opens ChatGPT, Gemini, Claude (web) or Canva with the prompt copied; **you** paste it and press Enter. Downloads and copied chat links come back to Outputs |
 
 Lanes: `claude-cli` (Claude plan), `codex-cli` (ChatGPT plan), `antigravity`
 (Gemini on your Google plan), `free` (a free-tier API key), `local` (Ollama).

@@ -13,6 +13,7 @@
  *   save_output   put something on Monday's Outputs page
  *   propose_plan  hand Monday a multi-step task; the user approves it on screen
  *   plan_status   follow a plan's steps and results
+ *   handoff       open ChatGPT, Gemini, Claude or Canva with a prompt copied; the user sends it
  *
  * Hermes config (config.yaml, under mcp_servers):
  *   monday:
@@ -130,6 +131,29 @@ server.registerTool(
     try {
       const r = await call('/jobs/output', { title, content, prompt })
       return ok(r.openHuds > 0 ? 'Saved to Monday Outputs.' : 'Recorded in Monday, but no Monday screen is open, so it is not on the Outputs page yet.')
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'handoff',
+  {
+    title: 'Hand a prompt to an app',
+    description: `Open ChatGPT, Gemini, Claude (web) or Canva with your prompt copied to the user's clipboard. The USER pastes
+it, checks it and presses Enter; nothing is sent for them. When they download the result or copy the chat link, Monday
+attaches it and puts it on the Outputs page. Use for image generation (ChatGPT, Gemini) and design finishing (Canva).
+Write the prompt complete and polished: the app sees nothing else.`,
+    inputSchema: {
+      app: z.enum(['chatgpt', 'gemini', 'claude_web', 'canva']),
+      prompt: z.string().min(1),
+    },
+  },
+  async ({ app, prompt }) => {
+    try {
+      const h = await call('/jobs/handoff', { app, prompt })
+      return ok(`Opened ${h.label} with the prompt copied (handoff #${h.id}). Waiting for the user to finish it there.`)
     } catch (err) {
       return fail(err)
     }

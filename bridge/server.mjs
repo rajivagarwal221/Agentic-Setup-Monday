@@ -46,6 +46,7 @@ import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs
 import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
 import { createPlans } from './planrun.mjs'
+import { createHandoffs } from './handoffs.mjs'
 
 /** Lanes that run as a frontier CLI subprocess rather than an HTTP model. */
 const CLI_LANES = new Set(['codex-cli', 'antigravity'])
@@ -837,7 +838,10 @@ const jobs = createJobs({
 
 // Plans (phase 4): made by the planner or proposed by Hermes, approved and run
 // only from a HUD. See planrun.mjs for the lifecycle.
-const plans = createPlans({ jobs, broadcast, claudeModel: MODEL })
+// Handoffs (phase 6): prompts finished in ChatGPT, Gemini, Claude or Canva by
+// you, with Downloads and copied chat links brought back. See handoffs.mjs.
+const handoffs = createHandoffs({ broadcast })
+const plans = createPlans({ jobs, broadcast, claudeModel: MODEL, handoffs })
 
 /** Reads a JSON request body, refusing anything over `max` bytes. */
 function readJson(req, max = 2_000_000) {
@@ -917,6 +921,12 @@ const handleRequest = async (req, res) => {
       if (req.method === 'GET' && req.url?.startsWith('/jobs/plan?')) {
         const id = new URL(req.url, 'http://x').searchParams.get('id') ?? ''
         return json(200, plans.status(id))
+      }
+      // Hermes may open a handoff: Monday copies the prompt and opens the app;
+      // the user still pastes it and presses Enter.
+      if (req.method === 'POST' && req.url === '/jobs/handoff') {
+        const body = await readJson(req)
+        return json(200, await handoffs.create({ app: String(body.app ?? ''), prompt: String(body.prompt ?? ''), from: 'hermes' }))
       }
       if (req.method === 'POST' && req.url === '/jobs/output') {
         const body = await readJson(req)
@@ -1354,6 +1364,7 @@ wss.on('connection', (socket) => {
   })
   // Plans waiting for approval, including ones Hermes proposed while no HUD was open.
   socket.send(JSON.stringify({ type: 'plans', plans: plans.list() }))
+  socket.send(JSON.stringify({ type: 'handoffs', handoffs: handoffs.list(), watch: handoffs.state() }))
 
   /** Resolves the pending user message into the SDK's input generator. */
   let deliver = null
@@ -2032,6 +2043,23 @@ wss.on('connection', (socket) => {
         else if (msg.type === 'plan_next') plans.next(id)
         else if (msg.type === 'plan_decide') plans.decide(id, String(msg.choice ?? ''))
         else if (msg.type === 'plan_cancel') plans.cancel(id)
+      } catch (err) {
+        fail(err)
+      }
+      return
+    }
+
+    // Handoff cards on the Outputs page.
+    if (typeof msg.type === 'string' && msg.type.startsWith('handoff_')) {
+      const id = typeof msg.id === 'string' ? msg.id : ''
+      const fail = (err) => send({ type: 'toast', text: String(err?.message ?? err) })
+      try {
+        if (msg.type === 'handoff_create') void handoffs.create({ app: String(msg.app ?? ''), prompt: String(msg.prompt ?? ''), from: 'you' }).catch(fail)
+        else if (msg.type === 'handoff_link') handoffs.link(id, typeof msg.url === 'string' ? msg.url : null)
+        else if (msg.type === 'handoff_result') handoffs.result(id, String(msg.text ?? ''))
+        else if (msg.type === 'handoff_status') handoffs.setStatus(id, String(msg.status ?? ''))
+        else if (msg.type === 'handoff_reopen') void handoffs.reopen(id).catch(fail)
+        else if (msg.type === 'handoff_pause') handoffs.pauseClipboard(Boolean(msg.paused))
       } catch (err) {
         fail(err)
       }

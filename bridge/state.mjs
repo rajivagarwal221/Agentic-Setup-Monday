@@ -54,6 +54,14 @@ export async function openState(file = join(ROOT, 'monday.db')) {
         ts INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS events_session ON events(session, id);
+      -- Handoffs: a prompt opened in another app, waiting for you to bring the result back.
+      CREATE TABLE IF NOT EXISTS handoffs (
+        id TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        data TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+      );
       -- Plans: the task, its steps, every step's result, and where it got to.
       CREATE TABLE IF NOT EXISTS plans (
         id TEXT PRIMARY KEY,
@@ -178,6 +186,26 @@ export function savePlan(plan) {
   } catch (err) {
     console.warn('[monday] could not record plan:', err?.message ?? err)
   }
+}
+
+/** Saves a handoff's full state (insert or replace). */
+export function saveHandoff(h) {
+  try {
+    db?.prepare(
+      `INSERT INTO handoffs (id, status, data, created, updated) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data, updated = excluded.updated`,
+    ).run(h.id, h.status, JSON.stringify(h), h.created, Date.now())
+  } catch (err) {
+    console.warn('[monday] could not record handoff:', err?.message ?? err)
+  }
+}
+
+export function recentHandoffs(limit = 30) {
+  if (!db) return []
+  return db
+    .prepare('SELECT data FROM handoffs ORDER BY updated DESC LIMIT ?')
+    .all(limit)
+    .map((r) => safeParse(r.data))
 }
 
 /** The newest plans, newest first, as their saved state. */

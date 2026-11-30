@@ -16,6 +16,7 @@
  */
 
 import { TOOL_SPECS } from './tools.mjs'
+import { TARGETS } from './handoffs.mjs'
 
 /** What a step may call: model lanes, then tools that run without a model. */
 export const PLAN_TOOLS = {
@@ -30,6 +31,10 @@ export const PLAN_TOOLS = {
   write_file: { lane: null, about: "write a file into Monday's outputs folder (inputs: path relative to it, content)" },
   run_shell: { lane: null, about: 'run a PowerShell command (inputs: command, optional cwd). Read-only commands like git status run freely; anything else waits for the user to allow it' },
   read_url: { lane: null, about: 'read a web page as text (inputs: url)' },
+  handoff: {
+    lane: null,
+    about: `hand a polished prompt to an app the user finishes by hand (inputs: app = ${Object.keys(TARGETS).join(' | ')}, prompt). Copies the prompt and opens the app; the user presses Enter and saves the result, which Monday picks up`,
+  },
 }
 
 const LANE_INPUTS = { prompt: true, context: false }
@@ -41,6 +46,7 @@ export const TOOL_INPUTS = {
   run_local: LANE_INPUTS,
   save_output: { content: true, title: false },
   ...TOOL_SPECS,
+  handoff: { app: true, prompt: true },
 }
 
 export const ON_FAILURE = ['stop', 'retry_once_then_ask', 'skip', 'ask']
@@ -110,6 +116,8 @@ export function validatePlan(steps, machineCheck = null) {
     }
     if (step.expected !== undefined && typeof step.expected !== 'string') errors.push(`${where}: expected must be text`)
     if (step.confirmed !== undefined && typeof step.confirmed !== 'boolean') errors.push(`${where}: confirmed must be true or false`)
+    if (step.tool === 'handoff' && typeof inputs.app === 'string' && !TARGETS[inputs.app])
+      errors.push(`${where}: unknown app "${inputs.app}". Apps: ${Object.keys(TARGETS).join(', ')}`)
     // Paths, URLs and the shell allowlist need the machine (tools.mjs).
     const problem = machineCheck?.(step)
     if (problem) errors.push(problem)
@@ -181,6 +189,7 @@ export const PLAN_SCHEMA = {
               command: { type: 'string' },
               cwd: { type: 'string' },
               url: { type: 'string' },
+              app: { type: 'string', enum: Object.keys(TARGETS) },
             },
             additionalProperties: false,
           },

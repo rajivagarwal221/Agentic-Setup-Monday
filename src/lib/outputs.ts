@@ -89,7 +89,8 @@ const newId = () =>
 
 /* ------------------------------------------------------------------ store */
 
-export type Filter = 'all' | OutputType
+/** 'waiting' shows handoffs still being finished in another app. */
+export type Filter = 'all' | OutputType | 'waiting'
 
 type OutputsState = {
   items: Output[]

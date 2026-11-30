@@ -11,6 +11,8 @@ import {
   type Output,
   type OutputType,
 } from '../lib/outputs'
+import { useHandoffs, waitingHandoffs } from '../lib/handoffs'
+import { HandoffForm, HandoffList } from './Handoffs'
 import { Markdown } from './Markdown'
 
 /**
@@ -38,6 +40,7 @@ const CHIPS: { id: Filter; label: string }[] = [
   { id: 'code', label: 'Code' },
   { id: 'image', label: 'Images' },
   { id: 'file', label: 'Files' },
+  { id: 'waiting', label: 'Waiting' },
 ]
 
 function when(ts: number) {
@@ -248,6 +251,10 @@ function Page() {
   const detailId = useOutputs((s) => s.detail)
   const { setOpen, setFilter, setQuery, clear } = useOutputs.getState()
   const [confirming, setConfirming] = useState(false)
+  const [handing, setHanding] = useState(false)
+  const handoffs = useHandoffs((s) => s.handoffs)
+  const waitingCount = waitingHandoffs(handoffs).length
+  const hasHandoffs = Object.keys(handoffs).length > 0
   const [dragging, setDragging] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -313,7 +320,7 @@ function Page() {
         />
 
         <div className="out-chips" role="tablist" aria-label="Filter by type">
-          {CHIPS.filter((c) => c.id !== 'file' || counts.file).map((c) => (
+          {CHIPS.filter((c) => (c.id !== 'file' || counts.file) && (c.id !== 'waiting' || hasHandoffs)).map((c) => (
             <button
               key={c.id}
               type="button"
@@ -323,12 +330,15 @@ function Page() {
               onClick={() => setFilter(c.id)}
             >
               {c.label}
-              <span>{c.id === 'all' ? items.length : (counts[c.id] ?? 0)}</span>
+              <span>{c.id === 'all' ? items.length : c.id === 'waiting' ? waitingCount : (counts[c.id] ?? 0)}</span>
             </button>
           ))}
         </div>
 
         <div className="out-head-acts">
+          <button type="button" className="bl-btn" onClick={() => setHanding(!handing)} aria-expanded={handing}>
+            Hand off
+          </button>
           <button type="button" className="bl-btn" onClick={() => picker.current?.click()}>
             Add files
           </button>
@@ -372,37 +382,45 @@ function Page() {
       </header>
 
       <main className="out-main">
-        {!loaded ? (
-          <p className="out-empty">Loading outputs…</p>
-        ) : items.length === 0 ? (
-          <div className="out-empty">
-            <h2>No outputs yet</h2>
-            <p>Every answer MONDAY finishes is saved here automatically, with the question that produced it.</p>
-            <p>
-              You can also drop files anywhere on this page, use <b>Add files</b>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd>{' '}
-              to paste an image copied from another app.
-            </p>
-          </div>
-        ) : shown.length === 0 ? (
-          <div className="out-empty">
-            <p>Nothing matches{query ? ` “${query}”` : ''} in this filter.</p>
-            <button
-              type="button"
-              className="bl-btn"
-              onClick={() => {
-                setQuery('')
-                setFilter('all')
-              }}
-            >
-              Show everything
-            </button>
-          </div>
+        {handing && <HandoffForm onClose={() => setHanding(false)} />}
+        {filter === 'waiting' ? (
+          <HandoffList />
         ) : (
-          <div className="out-grid">
-            {shown.map((o) => (
-              <Card key={o.id} o={o} />
-            ))}
-          </div>
+          <>
+            {filter === 'all' && !query && <HandoffList onlyWaiting />}
+            {!loaded ? (
+              <p className="out-empty">Loading outputs…</p>
+            ) : items.length === 0 ? (
+              <div className="out-empty">
+                <h2>No outputs yet</h2>
+                <p>Every answer MONDAY finishes is saved here automatically, with the question that produced it.</p>
+                <p>
+                  You can also drop files anywhere on this page, use <b>Add files</b>, or press <kbd>Ctrl</kbd>+<kbd>V</kbd>{' '}
+                  to paste an image copied from another app.
+                </p>
+              </div>
+            ) : shown.length === 0 ? (
+              <div className="out-empty">
+                <p>Nothing matches{query ? ` “${query}”` : ''} in this filter.</p>
+                <button
+                  type="button"
+                  className="bl-btn"
+                  onClick={() => {
+                    setQuery('')
+                    setFilter('all')
+                  }}
+                >
+                  Show everything
+                </button>
+              </div>
+            ) : (
+              <div className="out-grid">
+                {shown.map((o) => (
+                  <Card key={o.id} o={o} />
+                ))}
+              </div>
+            )}
+          </>
         )}
       </main>
 

@@ -25,7 +25,7 @@ import {
  * Hermes may propose a plan and read its status, never run one.
  * Every change is saved to SQLite and broadcast to every open HUD.
  */
-export function createPlans({ jobs, broadcast, claudeModel }) {
+export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   const plans = new Map()
   const controllers = new Map()
   for (const p of recentPlans(20).reverse()) {
@@ -200,6 +200,10 @@ export function createPlans({ jobs, broadcast, claudeModel }) {
         if (step.tool === 'save_output') {
           jobs.saveOutput({ title: inputs.title, content: inputs.content, prompt: p.task, from: 'plan' })
           output = inputs.content
+        } else if (step.tool === 'handoff') {
+          if (!handoffs) throw new Error('handoffs are not available')
+          const h = await handoffs.create({ app: inputs.app, prompt: inputs.prompt, from: 'plan' })
+          output = `Opened ${h.label} with the prompt copied (handoff #${h.id}). The user finishes it there; the result comes back to Outputs.`
         } else if (!PLAN_TOOLS[step.tool]?.lane) {
           // A machine tool: no model involved. Recorded in Activity like any tool call.
           output = await jobs.recordTool({ name: step.tool, input: inputs, from: 'plan' }, () =>
