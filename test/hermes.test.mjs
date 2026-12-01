@@ -26,6 +26,16 @@ test('with Hermes as the brain, ordinary turns go to Hermes', () => {
   assert.equal(ruleRoute('summarise this paragraph for me', ALL, HERMES).lane, 'hermes')
 })
 
+test('code goes to Codex and anything current to Claude, without asking Hermes', () => {
+  assert.equal(ruleRoute('Write me a PowerShell one-liner that counts the files in a folder', ALL, HERMES).lane, 'codex-cli')
+  assert.equal(ruleRoute('why does this python script crash', ALL, HERMES).lane, 'codex-cli')
+  assert.equal(ruleRoute("what's the weather in Pune right now", ALL, HERMES).lane, 'claude-cli')
+  assert.equal(ruleRoute('any news about the ONJI competitors', ALL, HERMES).lane, 'claude-cli')
+  assert.equal(ruleRoute('I feel stuck on my pitch, can we talk it through', ALL, HERMES).lane, 'hermes')
+  // Without Codex installed, code stays with Hermes.
+  assert.equal(ruleRoute('write a python script', new Set(['claude-cli', 'hermes']), HERMES).lane, 'hermes')
+})
+
 test("Monday's own hands stay with Claude; named models and your rules still win", () => {
   assert.equal(ruleRoute('show me the camera', ALL, HERMES).lane, 'claude-cli')
   assert.equal(ruleRoute('take a screenshot of my screen', ALL, HERMES).lane, 'claude-cli')
@@ -42,6 +52,28 @@ test('Hermes as the brain can be switched off, and needs its key', () => {
   assert.equal(ruleRoute("what's a good way to start my pitch?", ALL, { ...HERMES, MONDAY_BRAIN: 'claude' }).lane, 'claude-cli')
   // A named lane that is not available falls through to the usual rules.
   assert.equal(ruleRoute('ask codex to fix this', new Set(['claude-cli']), {}).lane, 'claude-cli')
+})
+
+test('every turn of one conversation goes to the same Hermes session', async () => {
+  const { hermesChat } = await import('../bridge/hermes.mjs')
+  const seen = []
+  const fetcher = async (url, opts) => {
+    if (url.endsWith('/v1/models')) return new Response('{}', { status: 200 })
+    seen.push(opts.headers['x-hermes-session-id'])
+    const body = 'data: {"choices":[{"delta":{"content":"Hi."}}]}\n\ndata: [DONE]\n\n'
+    return new Response(body, { status: 200 })
+  }
+  const env = { HERMES_API_KEY: 'k', HERMES_API_URL: 'http://127.0.0.1:9' }
+  const a = await hermesChat({ messages: [{ role: 'user', content: 'hi' }], session: 'monday-s1' }, env, fetcher)
+  await hermesChat({ messages: [{ role: 'user', content: 'again' }], session: 'monday-s1' }, env, fetcher)
+  assert.equal(a.text, 'Hi.')
+  assert.deepEqual(seen, ['monday-s1', 'monday-s1'])
+})
+
+test('markdown symbols never reach the voice', async () => {
+  const { speakable } = await import('../bridge/hermes.mjs')
+  assert.equal(speakable('**Sure** — run `Get-Date` and # done'), 'Sure — run Get-Date and  done')
+  assert.equal(speakable('``'), '')
 })
 
 test("Hermes's stream: text, tool progress and keep-alives, split across chunks", () => {

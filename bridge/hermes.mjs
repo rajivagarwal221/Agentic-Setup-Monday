@@ -48,8 +48,8 @@ export async function hermesUp(env = process.env, fetcher = fetch) {
 let starting = null
 
 /** Starts Hermes's gateway when it is not running (hermes gateway ensure), and waits for it. */
-export async function ensureHermes(env = process.env) {
-  if (await hermesUp(env)) return
+export async function ensureHermes(env = process.env, fetcher = fetch) {
+  if (await hermesUp(env, fetcher)) return
   if (!starting) {
     starting = new Promise((resolve, reject) => {
       console.log('[monday] starting the Hermes gateway')
@@ -111,23 +111,40 @@ export function sseReader(on) {
 }
 
 /**
- * One turn with Hermes, streamed. `messages` is the OpenAI-style conversation
- * (system, then earlier exchanges, then the question). Resolves { text }.
+ * Markdown symbols out of spoken text. Character by character, so it is safe on
+ * a stream cut anywhere: Hermes on a small model sometimes answers in markdown
+ * even when told its reply is read aloud. Exported for tests.
  */
-export async function hermesChat({ messages, signal, on = {} }, env = process.env, fetcher = fetch) {
+export const speakable = (s) => String(s).replace(/[*`#]/g, '')
+
+/**
+ * One turn with Hermes, streamed. `messages` is the OpenAI-style request
+ * (system, then the question). `session` names the Hermes session the turn
+ * belongs to: Hermes then keeps the history itself (tool calls included), the
+ * prompt's opening stays the same from turn to turn so the model's cache is
+ * reused, and one conversation is one session instead of one per turn, each
+ * of which used to cost an extra model call for its title. Resolves { text }.
+ */
+export async function hermesChat({ messages, session = null, signal, on = {} }, env = process.env, fetcher = fetch) {
   const cfg = hermesConfig(env)
   if (!cfg) throw new Error('Hermes is not set up: HERMES_API_KEY is missing from .env.local')
-  await ensureHermes(env)
+  await ensureHermes(env, fetcher)
   const res = await fetcher(`${cfg.url}/v1/chat/completions`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.key}` },
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${cfg.key}`,
+      ...(session ? { 'x-hermes-session-id': session } : {}),
+    },
     body: JSON.stringify({ model: 'hermes-agent', stream: true, messages }),
     signal,
   })
   if (!res.ok || !res.body) throw new Error(`Hermes answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`)
   let text = ''
   const feed = sseReader({
-    delta: (d) => {
+    delta: (raw) => {
+      const d = speakable(raw)
+      if (!d) return
       text += d
       on.delta?.(d)
     },

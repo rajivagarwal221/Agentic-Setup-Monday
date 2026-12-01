@@ -41,6 +41,34 @@ named Gemini turn 23 s, a Hermes turn about a minute when cold and 10 to 20 s
 when warm. Everything running (local model, Hermes gateway, bridge) came to
 about 3 GB of RAM, with no Ollama.
 
+## A bigger open model for Hermes (Groq, free)
+
+LFM3 1.7B on this CPU is too small to be a good brain (it answered a
+question about a pitch with something about "brand visibility") and slow to
+read Hermes's 5,700-token prompt. On Groq's free plan (checked 2026-12-01)
+the text models are `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and
+`qwen/qwen3.8-27b`, each capped at 8,000 tokens a minute and 1,000 requests a
+day. Only the gpt-oss models get prompt caching, and cached tokens do not
+count toward the cap, so `openai/gpt-oss-120b` is the one for Hermes.
+
+1. Create a key at console.groq.com (API Keys). Never paste it into a chat.
+2. From the Monday folder: `powershell -ExecutionPolicy Bypass -File scripts\set-groq-key.ps1`.
+   It checks the key, saves it to `.env.local` and Hermes's `.env`, switches
+   Hermes to gpt-oss-120b with the local LFM3 as its fallback, restarts the
+   gateway and runs `hermes fallback check --live`.
+3. Restart Monday (`npm start`): the free lane then uses the same key.
+
+Hermes reaches Groq through Monday's relay (`/groq/v1` on the bridge,
+`bridge/groq.mjs`), because Hermes will not fall back between two keys on the
+same URL. Each Hermes call is about 6,000 tokens against Groq's 8,000 a minute
+per model per account, so the relay tries, in order: gpt-oss-120b on
+`GROQ_API_KEY`, then `GROQ_API_KEY_2` (a second account), then gpt-oss-20b on
+both, then a free OpenRouter model (`OPENROUTER_API_KEY`;
+`nvidia/nemotron-3.5-lightning:free` by default, `MONDAY_OPENROUTER_FREE_MODEL`
+to change it, and only ids ending `:free` are ever used). Only when all of
+those are rate limited does Hermes fall back to the local LFM3. Measured
+2026-12-01: four quick turns in a row answered in 1 to 2 s each on gpt-oss-120b.
+
 ## What Monday gives Hermes
 
 | Tool | What it does |

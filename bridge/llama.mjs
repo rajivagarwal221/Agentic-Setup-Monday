@@ -123,10 +123,33 @@ async function healthy(cfg, timeoutMs = 1_000) {
 function armIdle(cfg) {
   clearTimeout(idleTimer)
   idleTimer = setTimeout(() => {
-    if (inFlight > 0) return armIdle(cfg)
+    if (inFlight > 0 || holds > 0) return armIdle(cfg)
     stop('idle')
   }, cfg.idleMs)
   idleTimer.unref?.()
+}
+
+let holds = 0
+
+/**
+ * Keeps the model loaded while a HUD is open, and starts loading it now, so
+ * the first question does not wait on a cold start. Hermes's prompt cache
+ * lives in the loaded model, so a stop throws away a minute of reading on
+ * this CPU. Returns the release function; once every HUD has closed, the
+ * usual idle stop applies again and frees the memory.
+ */
+export function hold(env = process.env) {
+  const cfg = llamaConfig(env)
+  if (!cfg) return () => {}
+  holds++
+  void ensure(env).catch((err) => console.warn('[monday] local model did not start:', err?.message ?? err))
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    holds = Math.max(0, holds - 1)
+    armIdle(cfg)
+  }
 }
 
 /** Stops the server, freeing its memory. */

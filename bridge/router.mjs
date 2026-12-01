@@ -112,6 +112,17 @@ export function namedLane(text) {
 const NEEDS_AGENT =
   /\b(camera|look at|watch me|see me|screenshot|screen|blade|on screen|show me|my (?:browser|chrome|tabs?|inbox|email|mail|calendar)|chrome|click|type (?:in|into)|laptop|battery|volume|brightness|open (?:the )?(?:app|window|folder|file)|play (?:some )?music|spotify|youtube|desktop|window)\b/i
 
+/**
+ * Work Hermes's small model should not do itself. Measured 2026-12-01: asked
+ * for a PowerShell one-liner, Hermes on LFM3 answered it alone in 66 s
+ * instead of handing it to Codex (16 s for the same kind of request). A rule
+ * is instant and does not depend on a 1.7B model choosing well.
+ */
+const CODE =
+  /\b(code|coding|script|function|regex|one-?liner|powershell|bash|python|javascript|typescript|sql|bug|debug|stack ?trace|compile|refactor|(?:command|query) (?:to|that|for))\b/i
+/** Anything current: Hermes has no web tools here, Claude can browse. */
+const CURRENT = /\b(search|google|look ?up|latest|news|weather|right now|today'?s|currently|price of|stock|score|who won)\b/i
+
 export function ruleRoute(text, available, env = process.env) {
   const t = String(text ?? '').trim()
   const cheapest = available.has('local') ? 'local' : available.has('free') ? 'free' : null
@@ -130,6 +141,8 @@ export function ruleRoute(text, available, env = process.env) {
     const long = Number(env.MONDAY_LONG_INPUT) || LONG_INPUT
     if (t.length > long && available.has('antigravity')) return { lane: 'antigravity', reason: 'very long input; long-context lane' }
     if (NEEDS_AGENT.test(t) || /^Context \(/.test(t)) return { lane: 'claude-cli', reason: "needs Monday's screen, camera, your browser or the laptop" }
+    if (CODE.test(t) && available.has('codex-cli')) return { lane: 'codex-cli', reason: 'code goes to Codex', yours: true }
+    if (CURRENT.test(t)) return { lane: 'claude-cli', reason: 'needs current information from the web' }
     return { lane: 'hermes', reason: 'Hermes is the brain; it calls other models when needed', yours: true }
   }
   const long = Number(env.MONDAY_LONG_INPUT) || LONG_INPUT

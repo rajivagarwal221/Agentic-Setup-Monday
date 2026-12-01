@@ -55,8 +55,9 @@ import {
   deleteEpisode,
 } from './state.mjs'
 import { createBrain, SECRET, OPENER_MARK } from './brain.mjs'
-import { proxy as llamaProxy } from './llama.mjs'
-import { hermesChat } from './hermes.mjs'
+import { proxy as llamaProxy, hold as holdLocalModel } from './llama.mjs'
+import { hermesChat, hermesIsBrain } from './hermes.mjs'
+import { groqRelay } from './groq.mjs'
 import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
@@ -83,11 +84,9 @@ const CLI_LANES = new Set(['codex-cli', 'antigravity'])
  */
 const HERMES_VOICE =
   conversation +
-  '\n\nYou are speaking as Monday. Your reply is read aloud: plain spoken sentences, no markdown, no lists, ' +
-  'no links, no code unless they ask for it. Use the monday tools when the work needs another model: ask_lane ' +
-  'with codex-cli for code, antigravity for very long documents, claude-cli for careful reasoning or anything ' +
-  'current from the web, free for quick bulk rewriting; and always the one they name. Say in a few words which ' +
-  'one you used.'
+  '\n\nYou are speaking as Monday, out loud: one to three plain sentences unless they ask for more. No markdown, ' +
+  'no lists, no links. If a request needs careful reasoning, use the monday ask_lane tool with claude-cli; for a ' +
+  'very long document, antigravity. Say in a few words which one you used.'
 
 /** Framing for a CLI lane: it sees nothing of the conversation but what we send. */
 const CLI_PREAMBLE =
@@ -910,6 +909,23 @@ const handleRequest = async (req, res) => {
   // token is the API key. See bridge/llama.mjs.
   if (req.url === '/v1' || req.url?.startsWith('/v1/')) return llamaProxy(req, res)
 
+  // Groq for Hermes, switching between your two keys (bridge/groq.mjs).
+  if (req.url?.startsWith('/groq/v1/')) {
+    const given = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
+    if (!tokenOk(given, bridgeToken())) {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ error: { message: "missing or wrong API key: use Monday's bridge token" } }))
+    }
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    try {
+      return await groqRelay(req, res, Buffer.concat(chunks))
+    } catch (err) {
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ error: { message: String(err?.message ?? err) } }))
+    }
+  }
+
   if (req.url?.startsWith('/jobs/')) {
     const json = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json' })
@@ -1525,6 +1541,8 @@ const RESULT_FAILURES = {
 
 wss.on('connection', (socket) => {
   console.log('[monday] client connected')
+  // With Hermes as the brain, its model stays loaded while this HUD is open.
+  const releaseLocalModel = hermesIsBrain() ? holdLocalModel() : () => {}
 
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.
@@ -1533,10 +1551,15 @@ wss.on('connection', (socket) => {
   )
 
   void laneList({ claudeModel: MODEL, fresh: true }).then((list) => {
-    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: 'lanes', lanes: list }))
+    const defaultLane = hermesIsBrain() && list.some((lane) => lane.id === 'hermes' && lane.available)
+      ? 'hermes'
+      : 'claude-cli'
+    const lanes = list.map((lane) => ({ ...lane, defaultForChat: lane.id === defaultLane }))
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ type: 'lanes', lanes }))
   })
   // Plans waiting for approval, including ones Hermes proposed while no HUD was open.
   socket.send(JSON.stringify({ type: 'plans', plans: plans.list() }))
+  socket.send(JSON.stringify({ type: 'shell_runs', shellRuns: shellRuns() }))
   socket.send(JSON.stringify({ type: 'handoffs', handoffs: handoffs.list(), watch: handoffs.state() }))
 
   /** Resolves the pending user message into the SDK's input generator. */
@@ -1613,9 +1636,9 @@ wss.on('connection', (socket) => {
    * agent never saw are told to it at the top of its next one.
    */
   const recent = []
-  const remember = (q, a) => {
+  const remember = (q, a, lane = null) => {
     if (!q || !a) return
-    recent.push({ q, a })
+    recent.push({ q, a, hermes: lane === 'hermes' })
     if (recent.length > 8) recent.shift()
     brain.observe(sessionId, q, a)
   }
@@ -1675,19 +1698,26 @@ wss.on('connection', (socket) => {
   /** One Hermes turn, streamed into the same events and voice frames as any answer. */
   const hermesTurn = async (decision, text, signal, memory = '') => {
     const key = `hermes:${answering}`
+    // Turns Hermes did not see (Claude, Codex …) ride along as context; Hermes's
+    // own turns are already in its session. The memory goes with the question,
+    // not the system prompt, so the system prompt stays identical and cached.
+    const missed = recent.filter((h) => !h.hermes).slice(-3)
+    const context = [
+      memory,
+      missed.length ? `(Other models answered these meanwhile, for context:\n${missed.map((h) => `User: ${h.q}\nMonday: ${h.a}`).join('\n')})` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
     const messages = [
-      { role: 'system', content: memory ? `${HERMES_VOICE}\n\n${memory}` : HERMES_VOICE },
-      ...recent.slice(-6).flatMap((h) => [
-        { role: 'user', content: h.q },
-        { role: 'assistant', content: h.a },
-      ]),
-      { role: 'user', content: text },
+      { role: 'system', content: HERMES_VOICE },
+      { role: 'user', content: context ? `${context}\n\n${text}` : text },
     ]
     // Said at once: Hermes on a CPU can take a while, and silence reads as a crash.
     sendTurn({ type: 'tool', name: 'Hermes' })
     const running = new Map()
     const r = await hermesChat({
       messages,
+      session: `monday-${sessionId}`,
       signal,
       on: {
         delta: (d) => {
@@ -1731,7 +1761,7 @@ wss.on('connection', (socket) => {
       if (!r.streamed) sendTurn({ type: 'text', delta: r.text })
       sendTurn({ type: 'done', text: r.text, costUsd: 0 })
       emit('usage', { in: r.usage?.in ?? null, out: r.usage?.out ?? null, cacheRead: r.usage?.cacheRead ?? null, ms: Date.now() - started, costUsd: null })
-      remember(text, r.text)
+      remember(text, r.text, decision.lane)
       unseen.push({ q: text, a: r.text })
       if (unseen.length > 4) unseen.shift()
     } catch (err) {
@@ -2390,6 +2420,7 @@ wss.on('connection', (socket) => {
 
   socket.on('close', () => {
     console.log('[monday] client disconnected')
+    releaseLocalModel()
     endSession(sessionId)
     // File what is left of the conversation in long-term memory.
     void brain.close(sessionId).catch(() => {})

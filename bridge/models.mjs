@@ -70,10 +70,10 @@ const LIST_TTL_MS = 10 * 60_000
 const MAX_ANSWER = 12_000
 const listCache = new Map()
 
-const headersFor = (p, env) => ({
-  'content-type': 'application/json',
-  ...(p.key && env[p.key] ? { authorization: `Bearer ${env[p.key]}` } : {}),
-})
+const headersFor = (p, env, alt = false) => {
+  const value = p.key ? (alt ? env[`${p.key}_2`] : env[p.key]) : null
+  return { 'content-type': 'application/json', ...(value ? { authorization: `Bearer ${value}` } : {}) }
+}
 
 /** The provider's own error text, shortened, never the key. */
 async function failure(res) {
@@ -110,20 +110,26 @@ export async function complete(
   if (p.key && !env[p.key]) throw new Error(`${provider} has no key — set ${p.key} in .env.local`)
   const chosen = model || env[`${provider.toUpperCase()}_MODEL`]
   if (!chosen) throw new Error(`no model named for ${provider}. Call list_models to see what it serves.`)
+  // Free models only on OpenRouter: an id without ":free" can cost money.
+  if (provider === 'openrouter' && !chosen.endsWith(':free')) {
+    throw new Error(`only free OpenRouter models are allowed (ids ending ":free"); "${chosen}" is not one`)
+  }
 
-  const res = await fetcher(`${p.url}/chat/completions`, {
-    method: 'POST',
-    headers: headersFor(p, env),
-    body: JSON.stringify({
-      model: chosen,
-      messages: [
-        ...(system ? [{ role: 'system', content: system }] : []),
-        { role: 'user', content: prompt },
-      ],
-      max_tokens: maxTokens,
-    }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+  const body = JSON.stringify({
+    model: chosen,
+    messages: [
+      ...(system ? [{ role: 'system', content: system }] : []),
+      { role: 'user', content: prompt },
+    ],
+    max_tokens: maxTokens,
   })
+  const send = (alt) =>
+    fetcher(`${p.url}/chat/completions`, { method: 'POST', headers: headersFor(p, env, alt), body, signal: AbortSignal.timeout(TIMEOUT_MS) })
+  let res = await send(false)
+  // A second key (e.g. GROQ_API_KEY_2) is tried once when the first is rate
+  // limited or refused. Free plans limit per organisation, so this only adds
+  // headroom when the second key belongs to a different account.
+  if ((res.status === 429 || res.status === 401) && p.key && env[`${p.key}_2`]) res = await send(true)
   if (!res.ok) throw new Error(`${provider}/${chosen}: ${await failure(res)}`)
   const json = await res.json()
   const text = json.choices?.[0]?.message?.content
