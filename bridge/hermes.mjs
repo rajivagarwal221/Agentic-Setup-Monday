@@ -1,0 +1,141 @@
+import { spawn } from 'node:child_process'
+
+/**
+ * Hermes as Monday's brain.
+ *
+ * Hermes Agent runs its own gateway (the same process that serves Telegram),
+ * with an OpenAI-compatible API server on 127.0.0.1:8642. Its brain is the
+ * local open model Monday serves at /v1 (bridge/llama.mjs), and it reaches
+ * Claude, Codex, Antigravity and the free APIs through Monday's MCP tools
+ * (ask_lane and the rest). So a turn routed to the "hermes" lane is: Hermes
+ * thinks on the local model, and calls another lane only when the work needs
+ * one or you asked for one.
+ *
+ * Settings (.env.local; the key is a secret):
+ *   HERMES_API_KEY   the same value as API_SERVER_KEY in Hermes's own .env
+ *   HERMES_API_URL   default http://127.0.0.1:8642
+ *   MONDAY_BRAIN     "hermes" (default when the key is set) or "claude"
+ */
+
+export function hermesConfig(env = process.env) {
+  if (!env.HERMES_API_KEY) return null
+  return { key: env.HERMES_API_KEY, url: (env.HERMES_API_URL || 'http://127.0.0.1:8642').replace(/\/+$/, '') }
+}
+
+/** True when Hermes should take the turns that do not need Claude's own tools. */
+export function hermesIsBrain(env = process.env) {
+  return Boolean(hermesConfig(env)) && String(env.MONDAY_BRAIN ?? 'hermes').toLowerCase() !== 'claude'
+}
+
+let upCache = { at: 0, up: false }
+
+/** Whether the API server answers right now. Cached for 15 seconds. */
+export async function hermesUp(env = process.env, fetcher = fetch) {
+  const cfg = hermesConfig(env)
+  if (!cfg) return false
+  if (Date.now() - upCache.at < 15_000) return upCache.up
+  let up = false
+  try {
+    const r = await fetcher(`${cfg.url}/v1/models`, { headers: { authorization: `Bearer ${cfg.key}` }, signal: AbortSignal.timeout(1_500) })
+    up = r.ok
+  } catch {
+    up = false
+  }
+  upCache = { at: Date.now(), up }
+  return up
+}
+
+let starting = null
+
+/** Starts Hermes's gateway when it is not running (hermes gateway ensure), and waits for it. */
+export async function ensureHermes(env = process.env) {
+  if (await hermesUp(env)) return
+  if (!starting) {
+    starting = new Promise((resolve, reject) => {
+      console.log('[monday] starting the Hermes gateway')
+      const p = spawn('hermes', ['gateway', 'ensure', '--timeout', '90'], { windowsHide: true, stdio: 'ignore' })
+      p.on('error', (err) => reject(new Error(`Hermes could not start: ${err.message}`)))
+      p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`Hermes's gateway did not start (exit ${code})`))))
+    }).finally(() => {
+      starting = null
+      upCache = { at: 0, up: false }
+    })
+  }
+  await starting
+}
+
+/**
+ * Splits a Server-Sent Events stream into what Monday cares about. Feed it
+ * text as it arrives; it calls on.delta(text), on.tool({ name, label, status })
+ * and on.tick() (Hermes's keep-alive, every 10 s during long tool calls).
+ * Returns a function to feed with the next chunk. Exported for tests.
+ */
+export function sseReader(on) {
+  let buf = ''
+  let event = 'message'
+  return (chunk) => {
+    buf += chunk
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).replace(/\r$/, '')
+      buf = buf.slice(i + 1)
+      if (line === '') {
+        event = 'message'
+        continue
+      }
+      if (line.startsWith(':')) {
+        on.tick?.()
+        continue
+      }
+      if (line.startsWith('event:')) {
+        event = line.slice(6).trim()
+        continue
+      }
+      if (!line.startsWith('data:')) continue
+      const data = line.slice(5).trim()
+      if (data === '[DONE]') continue
+      let json
+      try {
+        json = JSON.parse(data)
+      } catch {
+        continue
+      }
+      if (event === 'hermes.tool.progress') {
+        on.tool?.({ id: json.toolCallId ?? null, name: String(json.tool ?? 'tool'), label: json.label ?? json.tool, status: json.status ?? 'running' })
+      } else {
+        const delta = json.choices?.[0]?.delta?.content
+        if (delta) on.delta?.(delta)
+      }
+    }
+  }
+}
+
+/**
+ * One turn with Hermes, streamed. `messages` is the OpenAI-style conversation
+ * (system, then earlier exchanges, then the question). Resolves { text }.
+ */
+export async function hermesChat({ messages, signal, on = {} }, env = process.env, fetcher = fetch) {
+  const cfg = hermesConfig(env)
+  if (!cfg) throw new Error('Hermes is not set up: HERMES_API_KEY is missing from .env.local')
+  await ensureHermes(env)
+  const res = await fetcher(`${cfg.url}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.key}` },
+    body: JSON.stringify({ model: 'hermes-agent', stream: true, messages }),
+    signal,
+  })
+  if (!res.ok || !res.body) throw new Error(`Hermes answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`)
+  let text = ''
+  const feed = sseReader({
+    delta: (d) => {
+      text += d
+      on.delta?.(d)
+    },
+    tool: (t) => on.tool?.(t),
+    tick: () => on.tick?.(),
+  })
+  const decoder = new TextDecoder()
+  for await (const chunk of res.body) feed(decoder.decode(chunk, { stream: true }))
+  if (!text.trim()) throw new Error('Hermes gave no answer')
+  return { text: text.trim() }
+}

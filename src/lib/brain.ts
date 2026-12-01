@@ -35,6 +35,15 @@ export async function ask(
     : direct.ask([...history, { role: 'user', content: prompt }], handlers)
 }
 
+/**
+ * Monday speaking first after power-on (bridge only). Resolves with empty
+ * text when the bridge's brain has nothing open or coming up to raise.
+ */
+export async function opener(handlers: AskHandlers): Promise<{ text: string; tools: string[] }> {
+  if (!usingBridge) return { text: '', tools: [] }
+  return bridge.ask('', handlers, { opener: true })
+}
+
 export async function warm(): Promise<void> {
   if (usingBridge) await bridge.warmBridge()
 }

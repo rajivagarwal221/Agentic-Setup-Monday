@@ -54,8 +54,9 @@ import {
   listEpisodes,
   deleteEpisode,
 } from './state.mjs'
-import { createBrain, SECRET } from './brain.mjs'
+import { createBrain, SECRET, OPENER_MARK } from './brain.mjs'
 import { proxy as llamaProxy } from './llama.mjs'
+import { hermesChat } from './hermes.mjs'
 import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
@@ -74,6 +75,19 @@ import {
 
 /** Lanes that run as a frontier CLI subprocess rather than an HTTP model. */
 const CLI_LANES = new Set(['codex-cli', 'antigravity'])
+
+/**
+ * Framing for Hermes when it speaks as Monday. It keeps its own instructions
+ * and memory; this adds the persona, that the reply is spoken, and how to use
+ * the other models through Monday's tools.
+ */
+const HERMES_VOICE =
+  conversation +
+  '\n\nYou are speaking as Monday. Your reply is read aloud: plain spoken sentences, no markdown, no lists, ' +
+  'no links, no code unless they ask for it. Use the monday tools when the work needs another model: ask_lane ' +
+  'with codex-cli for code, antigravity for very long documents, claude-cli for careful reasoning or anything ' +
+  'current from the web, free for quick bulk rewriting; and always the one they name. Say in a few words which ' +
+  'one you used.'
 
 /** Framing for a CLI lane: it sees nothing of the conversation but what we send. */
 const CLI_PREAMBLE =
@@ -1658,6 +1672,48 @@ wss.on('connection', (socket) => {
     return { text: r.text, key, usage: r.usage, streamed: true }
   }
 
+  /** One Hermes turn, streamed into the same events and voice frames as any answer. */
+  const hermesTurn = async (decision, text, signal, memory = '') => {
+    const key = `hermes:${answering}`
+    const messages = [
+      { role: 'system', content: memory ? `${HERMES_VOICE}\n\n${memory}` : HERMES_VOICE },
+      ...recent.slice(-6).flatMap((h) => [
+        { role: 'user', content: h.q },
+        { role: 'assistant', content: h.a },
+      ]),
+      { role: 'user', content: text },
+    ]
+    // Said at once: Hermes on a CPU can take a while, and silence reads as a crash.
+    sendTurn({ type: 'tool', name: 'Hermes' })
+    const running = new Map()
+    const r = await hermesChat({
+      messages,
+      signal,
+      on: {
+        delta: (d) => {
+          send({
+            type: 'event',
+            event: { id: null, live: true, turn: answering, parent: null, type: 'assistant_text', data: { key, delta: d }, ts: Date.now() },
+          })
+          sendTurn({ type: 'text', delta: d })
+        },
+        tool: (t) => {
+          const id = t.id ?? `${key}:${t.name}`
+          if (t.status === 'running' && !running.has(id)) {
+            running.set(id, true)
+            emit('tool_use', { id, name: t.name, input: { via: 'Hermes', label: t.label } })
+            sendTurn({ type: 'tool', name: t.name.replace(/^mcp__monday__/, '') })
+          } else if (t.status !== 'running') {
+            emit('tool_result', { tool_use_id: id, is_error: t.status === 'failed' || t.status === 'error', content: t.status, truncated: false }, id)
+          }
+        },
+        // Hermes's keep-alive: proof of life for the HUD's two-minute timer.
+        tick: () => sendTurn({ type: 'tick' }),
+      },
+    })
+    return { text: r.text, key, usage: null, streamed: true }
+  }
+
   /** One turn on a non-agent lane (local, free, or a CLI). Falls back to Claude if it fails. */
   const cheapTurn = async (decision, text, memFor = () => '') => {
     const ctrl = new AbortController()
@@ -1665,7 +1721,9 @@ wss.on('connection', (socket) => {
     const started = Date.now()
     try {
       const memory = memFor(decision.lane)
-      const r = CLI_LANES.has(decision.lane)
+      const r = decision.lane === 'hermes'
+        ? await hermesTurn(decision, text, ctrl.signal, memory)
+        : CLI_LANES.has(decision.lane)
         ? await cliTurn(decision, text, ctrl.signal, memory)
         : { ...(await runCheap(decision, text, recent, { signal: ctrl.signal, memory })), key: `cheap:${answering}`, usage: null, streamed: false }
       if (ctrl.signal.aborted) throw new Error('aborted')
@@ -2212,6 +2270,30 @@ wss.on('connection', (socket) => {
         if (decision.lane === LANE) toClaude(text, memFor(LANE))
         else await cheapTurn(decision, text, memFor)
       })
+    }
+
+    /**
+     * Monday speaking first. The HUD asks once it has powered on; the brain
+     * decides whether anything is open or coming up worth raising. If not, the
+     * turn ends at once with nothing said. If so, the agent opens the
+     * conversation in its own voice, through the same path as any answer.
+     */
+    if (msg.type === 'opener' && typeof msg.id === 'string') {
+      const id = msg.id
+      void settling.then(() => {
+        const plan = turnsSeen === 0 ? brain.opener(sessionId) : null
+        if (!plan) return send({ type: 'done', ask: id, text: '', costUsd: 0 })
+        answering = id
+        turnsSeen++
+        emit('user_message', { text: 'Monday opens the conversation', from: 'monday' })
+        emit('routing_decision', { lane: LANE, model: MODEL, reason: 'something open or coming up', by: 'brain', ms: 0 })
+        const memory = brain.recall(plan.due.join(' '), { given, first: false, session: sessionId }).block
+        episodeTold = true
+        // What the digest later reads as the "question": not the person's words.
+        toClaude(plan.instruction, memory)
+        claudeQuestion = OPENER_MARK
+      })
+      return
     }
 
     // The approval screen. Errors go back to the socket that asked.

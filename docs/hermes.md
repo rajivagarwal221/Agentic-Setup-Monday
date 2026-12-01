@@ -16,6 +16,31 @@ No Ollama: the model runs on llama.cpp's own server, which Monday's bridge
 starts when Hermes or Monday first needs it and stops after ten idle minutes.
 One copy of the model in memory serves both.
 
+## Hermes as the HUD's brain
+
+When `HERMES_API_KEY` is set in `.env.local`, what you say to Monday goes like this:
+
+| You say | Who answers |
+|---|---|
+| Anything ordinary | Hermes, on the local model. It calls Claude, Codex, Antigravity or a free API itself (Monday's `ask_lane`) when the work needs one |
+| "Ask Codex…", "use Gemini…", "let Claude…", "with the local model…" | That model, directly |
+| The camera, the screen, your Chrome, the laptop, "show me…" | Claude's agent session, the only one with those tools |
+| Very long input | Antigravity |
+| A match for one of your `routes.rules` | Your lane, before everything else |
+
+Set it up once: in Hermes's `.env` add `API_SERVER_ENABLED=true` and
+`API_SERVER_KEY=<a long random string>`; put the same string in Monday's
+`.env.local` as `HERMES_API_KEY`. Trim the API server's toolsets like the
+others (`hermes tools disable --platform api_server …`). Monday starts the
+gateway (`hermes gateway ensure`) the first time it needs Hermes, and the
+same gateway serves Telegram. `MONDAY_BRAIN=claude` puts Claude back as the
+default brain.
+
+Measured on this laptop (CPU, 2026-12-01): a named Codex turn took 16 s, a
+named Gemini turn 23 s, a Hermes turn about a minute when cold and 10 to 20 s
+when warm. Everything running (local model, Hermes gateway, bridge) came to
+about 3 GB of RAM, with no Ollama.
+
 ## What Monday gives Hermes
 
 | Tool | What it does |

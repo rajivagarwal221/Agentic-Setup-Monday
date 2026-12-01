@@ -39,6 +39,7 @@ const MAP = [
   ['allowlists.shell_timeout_ms', 'MONDAY_SHELL_TIMEOUT_MS'],
   ['brain.lane', 'MONDAY_BRAIN_LANE'],
   ['brain.idle_ms', 'MONDAY_BRAIN_IDLE_MS'],
+  ['brain.opener', 'MONDAY_OPENER', (v) => (v ? '1' : '0')],
 ]
 
 const at = (obj, path) => path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj)

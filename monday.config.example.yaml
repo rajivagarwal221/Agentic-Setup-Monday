@@ -62,6 +62,10 @@ allowlists:
 brain:
   # Which lane reads conversations to file memories and tidies them once a
   # day. auto: your local model, then a free API, then Claude.
-  lane: auto                    # auto | local | free | claude-cli
+  lane: auto                    # auto | local | free | antigravity (Gemini) | codex-cli | claude-cli
   # Quiet time after which a conversation is read and filed, in milliseconds.
   idle_ms: 180000
+  # Speak first when you switch Monday on, if something from your last
+  # conversation is open or something is due within a week. At most once
+  # every four hours.
+  opener: true

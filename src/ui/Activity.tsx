@@ -135,7 +135,17 @@ function Events({ events, all }: { events: MondayEvent[]; all: MondayEvent[] }) 
           case 'user_message':
             return (
               <div key={k} className="act-you">
-                <span className="act-who">{e.data.from === 'hermes' ? 'Hermes' : e.data.from === 'plan' ? 'Plan' : e.data.from === 'image' ? 'Image' : 'You'}</span>
+                <span className="act-who">
+                  {e.data.from === 'hermes'
+                    ? 'Hermes'
+                    : e.data.from === 'plan'
+                      ? 'Plan'
+                      : e.data.from === 'image'
+                        ? 'Image'
+                        : e.data.from === 'monday'
+                          ? 'Monday'
+                          : 'You'}
+                </span>
                 <span className="act-you-text">{String(e.data.text ?? '')}</span>
               </div>
             )

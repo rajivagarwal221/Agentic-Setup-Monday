@@ -143,6 +143,35 @@ test('a digest files new memories, updates and outdated ones, and the episode', 
   assert.match(listEpisodes()[0].summary, /Pune/)
 })
 
+test('a memory must come from what the person said, not the prompt or Monday', async () => {
+  await fresh()
+  const r = applyDigest(
+    {
+      summary: 'Monday raised the demo; they agreed to rehearse.',
+      topics: [],
+      memories: [
+        { kind: 'person', text: 'Riya is their co-founder', keywords: 'ONJI', importance: 4, replaces: 0 },
+        { kind: 'project', text: 'Rehearsing the client demo tonight', keywords: 'practice', importance: 4, replaces: 0 },
+      ],
+      outdated: [],
+    },
+    { session: 'g', started: 1, turns: 1, known: [], heard: 'yes, let us rehearse the demo tonight' },
+  )
+  assert.deepEqual(r.added.map((m) => m.text), ['Rehearsing the client demo tonight'])
+  assert.deepEqual(r.dropped, ['Riya is their co-founder'])
+})
+
+test('a session where only Monday spoke is not filed', async () => {
+  await fresh()
+  const { OPENER_MARK } = await import('../bridge/brain.mjs')
+  let calls = 0
+  const brain = createBrain({ structured: async () => (calls++, { summary: 'x', topics: [], memories: [], outdated: [] }), timers: false, lanesFn: noLanes })
+  brain.observe('o1', OPENER_MARK, 'Evening. Want to run through the demo?')
+  assert.equal(await brain.close('o1'), null)
+  assert.equal(calls, 0)
+  assert.equal(listEpisodes().length, 0)
+})
+
 test('the brain digests after quiet or on close, through the cheapest thinker', async () => {
   await fresh()
   const seen = []
@@ -174,6 +203,31 @@ test('a free lane thinks before Claude does, and its chatter around the JSON is 
   assert.equal(claude, 0)
   assert.equal(r.added.length, 0)
   assert.equal(getEpisode('s2').summary, 'Small talk.')
+})
+
+test('memory filing can run on Gemini through Antigravity, with Claude behind it', async () => {
+  await fresh()
+  const lanesFn = async () => [{ id: 'antigravity', available: true, model: 'default' }]
+  const calls = []
+  const runCli = async (lane, prompt) => {
+    calls.push({ lane, prompt })
+    return { text: 'Here you go:\n{"summary":"Planned the demo.","topics":["demo"],"memories":[{"kind":"project","text":"Rehearsing the client demo on 3 December 2026","keywords":"practice","importance":4,"replaces":0}],"outdated":[]}' }
+  }
+  let claude = 0
+  const brain = createBrain({ structured: async () => (claude++, { summary: 'x', topics: [], memories: [], outdated: [] }), timers: false, lanesFn, runCli, env: { MONDAY_BRAIN_LANE: 'antigravity' } })
+  brain.observe('g1', 'I am rehearsing the client demo on 3 December', 'Good luck.')
+  const r = await brain.close('g1')
+  assert.equal(calls[0].lane, 'antigravity')
+  assert.match(calls[0].prompt, /Answer with one JSON object only/)
+  assert.equal(r.added[0].text, 'Rehearsing the client demo on 3 December 2026')
+  assert.equal(claude, 0)
+
+  // When Gemini fails, Claude files it instead of the conversation being lost.
+  const broken = createBrain({ structured: async () => (claude++, { summary: 'Claude filed it.', topics: [], memories: [], outdated: [] }), timers: false, lanesFn, runCli: async () => { throw new Error('agy timed out') }, env: { MONDAY_BRAIN_LANE: 'antigravity' } })
+  broken.observe('g2', 'hello there', 'Hello.')
+  const r2 = await broken.close('g2')
+  assert.equal(claude, 1)
+  assert.equal(r2.episode.summary, 'Claude filed it.')
 })
 
 test('a failed digest keeps the conversation for the next try', async () => {
@@ -246,6 +300,58 @@ test('a forced reflection runs and is recorded; an unforced one waits a day', as
   assert.ok(brain.lastReflection())
   assert.equal(await brain.reflect(), null)
   assert.equal(calls, 1)
+})
+
+test('dates are read from what the digest wrote', async () => {
+  const { dateIn, dueSoon } = await import('../bridge/brain.mjs')
+  const dec4 = new Date(2026, 11, 4).getTime()
+  assert.equal(dateIn('Preparing the ONJI pitch deck for Friday 4 December 2026.'), dec4)
+  assert.equal(dateIn('Investor meeting on December 4, 2026'), dec4)
+  assert.equal(dateIn('due 2026-12-04'), dec4)
+  assert.equal(dateIn('Prefers TypeScript'), null)
+  const now = new Date(2026, 11, 1, 20).getTime()
+  const rows = [
+    { text: 'Pitch on 4 December 2026' },
+    { text: 'Exam on 20 December 2026' },
+    { text: 'Shipped v1 on 1 November 2026' },
+    { text: 'Demo day on 2 December 2026' },
+  ]
+  assert.deepEqual(dueSoon(rows, now).map((r) => r.text), ['Demo day on 2 December 2026', 'Pitch on 4 December 2026'])
+})
+
+test('Monday speaks first only when something is open or coming up, and not every time', async () => {
+  await fresh()
+  const { openerPlan } = await import('../bridge/brain.mjs')
+  const { putEpisode, setMeta } = await import('../bridge/state.mjs')
+  const now = new Date(2026, 11, 1, 20).getTime()
+  assert.equal(openerPlan({ session: 'new', now, env: {} }), null, 'nothing remembered: stay quiet')
+
+  putMemory({ kind: 'project', text: 'Preparing the ONJI pitch deck for Friday 4 December 2026', importance: 4 })
+  const plan = openerPlan({ session: 'new', now, env: {} })
+  assert.match(plan.instruction, /Monday speaks first/)
+  assert.match(plan.instruction, /Coming up: Preparing the ONJI pitch deck/)
+  assert.deepEqual(plan.due, ['Preparing the ONJI pitch deck for Friday 4 December 2026'])
+
+  putEpisode({ session: 'old', summary: 'Drafted the opening slide; the market slide is still owed.', started: now - 90_000_000, ended: now - 86_400_000 })
+  assert.match(openerPlan({ session: 'new', now, env: {} }).instruction, /last conversation, yesterday \w+: Drafted the opening slide/)
+
+  // Once every four hours at most.
+  setMeta('last_opener', now - 3600_000)
+  assert.equal(openerPlan({ session: 'new', now, env: {} }), null)
+  setMeta('last_opener', now - 5 * 3600_000)
+  assert.ok(openerPlan({ session: 'new', now, env: {} }))
+
+  // And it can be switched off.
+  assert.equal(openerPlan({ session: 'new', now, env: { MONDAY_OPENER: '0' } }), null)
+})
+
+test('an old conversation alone is not a reason to speak first', async () => {
+  await fresh()
+  const { openerPlan } = await import('../bridge/brain.mjs')
+  const { putEpisode } = await import('../bridge/state.mjs')
+  const now = Date.now()
+  putEpisode({ session: 'old', summary: 'Talked about the weather.', started: now - 40 * 86_400_000, ended: now - 30 * 86_400_000 })
+  assert.equal(openerPlan({ session: 'new', now, env: {} }), null)
 })
 
 test('times read the way you would say them', () => {

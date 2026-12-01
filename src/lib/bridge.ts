@@ -397,6 +397,7 @@ let pending: { finish: (fallback?: string) => void } | null = null
 export async function ask(
   prompt: string,
   handlers: AskHandlers,
+  opts: { opener?: boolean } = {},
 ): Promise<{ text: string; tools: string[] }> {
   /**
    * A new question supersedes the one in flight.
@@ -549,7 +550,14 @@ export async function ask(
 
     try {
       // The lane picked in the composer; 'auto' lets the bridge's router choose.
-      ws.send(JSON.stringify({ type: 'ask', text: prompt, id, lane: useLanes.getState().choice }))
+      ws.send(
+        JSON.stringify(
+          opts.opener
+            ? // Monday speaking first: the bridge answers with nothing when there is nothing worth raising.
+              { type: 'opener', id }
+            : { type: 'ask', text: prompt, id, lane: useLanes.getState().choice },
+        ),
+      )
     } catch (err) {
       // The socket can go into CLOSING between connect() resolving and here.
       fail(err instanceof Error ? err : new Error(String(err)))

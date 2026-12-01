@@ -2,6 +2,7 @@ import { conversation } from './conversation.mjs'
 import { complete, configured, providers } from './models.mjs'
 import { findCli } from './clis.mjs'
 import { localBackend, status as llamaStatus, chat as llamaChat } from './llama.mjs'
+import { hermesConfig, hermesIsBrain, hermesUp } from './hermes.mjs'
 
 /**
  * The router: which lane answers a turn.
@@ -76,6 +77,41 @@ function yourRoutes(env) {
   return rules
 }
 
+/**
+ * A model you named for this turn: "ask Codex to …", "use Gemini for …",
+ * "with the local model". Only when a verb points at it, so a sentence that
+ * merely mentions Claude or Gemini is not hijacked. Exported for tests.
+ */
+const NAMES = [
+  ['codex', 'codex-cli'],
+  ['antigravity', 'antigravity'],
+  ['gemini', 'antigravity'],
+  ['claude', 'claude-cli'],
+  ['hermes', 'hermes'],
+  ['the local model', 'local'],
+  ['local model', 'local'],
+  ['the open[- ]source model', 'local'],
+  ['open[- ]source model', 'local'],
+  ['lfm', 'local'],
+  ['the free (?:model|api|lane)', 'free'],
+  ['free (?:model|api|lane)', 'free'],
+]
+const NAMED = new RegExp(
+  `\\b(?:ask|use|using|with|via|through|let|have|get|send (?:it|this) to|hand (?:it|this) to|tell)\\s+(${NAMES.map(([n]) => n).join('|')})\\b`,
+  'i',
+)
+export function namedLane(text) {
+  const m = NAMED.exec(String(text ?? ''))
+  if (!m) return null
+  const said = m[1].toLowerCase()
+  const hit = NAMES.find(([n]) => new RegExp(`^${n}$`, 'i').test(said))
+  return hit ? { lane: hit[1], said: m[1] } : null
+}
+
+/** What only the agent session can do: Monday's screen, its camera, your Chrome, this laptop. */
+const NEEDS_AGENT =
+  /\b(camera|look at|watch me|see me|screenshot|screen|blade|on screen|show me|my (?:browser|chrome|tabs?|inbox|email|mail|calendar)|chrome|click|type (?:in|into)|laptop|battery|volume|brightness|open (?:the )?(?:app|window|folder|file)|play (?:some )?music|spotify|youtube|desktop|window)\b/i
+
 export function ruleRoute(text, available, env = process.env) {
   const t = String(text ?? '').trim()
   const cheapest = available.has('local') ? 'local' : available.has('free') ? 'free' : null
@@ -83,6 +119,18 @@ export function ruleRoute(text, available, env = process.env) {
   for (const r of yourRoutes(env)) {
     const m = r.re.exec(t)
     if (m && available.has(r.lane)) return { lane: r.lane, reason: `your rule: "${m[1]}"`, yours: true }
+  }
+  // Then a model you named in this very request.
+  const named = namedLane(t)
+  if (named && available.has(named.lane)) return { lane: named.lane, reason: `you asked for ${named.said}`, yours: true }
+  // Hermes as the brain: everything except what needs Monday's own hands
+  // (screen, camera, your Chrome, the laptop) and very long inputs. Hermes
+  // calls Claude, Codex, Antigravity or a free API itself when the work needs one.
+  if (available.has('hermes') && hermesIsBrain(env)) {
+    const long = Number(env.MONDAY_LONG_INPUT) || LONG_INPUT
+    if (t.length > long && available.has('antigravity')) return { lane: 'antigravity', reason: 'very long input; long-context lane' }
+    if (NEEDS_AGENT.test(t) || /^Context \(/.test(t)) return { lane: 'claude-cli', reason: "needs Monday's screen, camera, your browser or the laptop" }
+    return { lane: 'hermes', reason: 'Hermes is the brain; it calls other models when needed', yours: true }
   }
   const long = Number(env.MONDAY_LONG_INPUT) || LONG_INPUT
   if (t.length > long && available.has('antigravity'))
@@ -175,6 +223,8 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
   // servers and draw on your Ollama plan, which is worth saying in the picker.
   const localIsCloud = Boolean(localModel && /[:-]cloud$/.test(localModel))
   const free = freeProvider(env)
+  const hermes = hermesConfig(env)
+  const hermesRunning = hermes ? await hermesUp(env, fetcher) : false
   const agy = findCli('agy', env)
   const codex = findCli('codex', env)
   const list = [
@@ -216,6 +266,15 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
       model: env.MONDAY_CODEX_MODEL || 'default',
       available: Boolean(codex),
       why: codex ? 'Codex on your ChatGPT login (read-only)' : 'not installed (codex)',
+    },
+    {
+      id: 'hermes',
+      label: 'Hermes',
+      model: hermes ? (llama?.model ?? 'hermes-agent') : null,
+      available: Boolean(hermes),
+      why: hermes
+        ? `Hermes Agent${hermesRunning ? '' : ' (starts on first use)'}, thinking on ${llama?.model ?? 'its model'} and calling other lanes when needed`
+        : 'set HERMES_API_KEY in .env.local (Hermes API server)',
     },
   ]
   for (const lane of list) {

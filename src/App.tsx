@@ -37,6 +37,7 @@ import {
   connectedLabels,
   usingBridge,
   whoAnswered,
+  opener,
   type Msg,
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
@@ -228,6 +229,52 @@ export default function App() {
         music.working(false)
         // Stay open. Having to say his name again to add one more sentence is
         // the difference between a conversation and a vending machine.
+        listen(FOLLOW_UP_MS)
+      }
+    }
+  }
+
+  /**
+   * Monday speaking first, once, right after power-on. The bridge's brain
+   * decides whether anything from last time is open or something is coming up
+   * (bridge/brain.mjs, openerPlan); if not, nothing happens at all, so the
+   * HUD stays exactly as it was. If it does speak, the mic opens afterwards so
+   * you can answer without the wake word. Anything you say first wins: a new
+   * turn makes this one stale and the bridge drops it.
+   */
+  const greet = async (): Promise<void> => {
+    const mine = ++turn.current
+    const stale = () => mine !== turn.current
+    let spk: ReturnType<typeof createSpeaker> | null = null
+    const turnId = newId()
+    try {
+      const { text } = await opener({
+        onText: (delta) => {
+          if (stale()) return
+          if (!spk) {
+            clearIdle()
+            spk = createSpeaker()
+            speaker.current = spk
+            sfx.duck(true)
+            music.duck(true)
+            store.getState().setPhase('speaking')
+            store.getState().pushTurn({ id: turnId, role: 'monday', text: '' })
+          }
+          store.getState().appendToLastTurn(delta)
+          spk.push(delta)
+        },
+        onTool: () => {},
+      })
+      if (stale() || !spk || !text) return
+      await (spk as ReturnType<typeof createSpeaker>).end()
+    } catch (err) {
+      // Not worth an error on screen: you did not ask for anything.
+      console.warn('[monday] opener skipped:', err)
+    } finally {
+      if (!stale() && spk) {
+        speaker.current = null
+        sfx.duck(false)
+        music.duck(false)
         listen(FOLLOW_UP_MS)
       }
     }
@@ -570,6 +617,7 @@ export default function App() {
     })
 
     store.getState().setPhase('dormant')
+    void greet()
   }
 
   // -- clap to start --------------------------------------------------------

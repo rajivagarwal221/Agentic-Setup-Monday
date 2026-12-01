@@ -1,6 +1,7 @@
 import { lanes } from './router.mjs'
 import { complete } from './models.mjs'
 import { localBackend, chat as llamaChat } from './llama.mjs'
+import { runCliLane } from './clis.mjs'
 import {
   MEMORY_KINDS,
   memoryWords,
@@ -232,6 +233,67 @@ export const REFLECT_SCHEMA = {
 
 const line = (m) => `#${m.id} [${m.kind}, importance ${m.importance}${m.source === 'you' ? ', set by them' : ''}] ${m.text}`
 
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+
+/**
+ * The first date written in a memory ("Friday 4 December 2026", "December 4,
+ * 2026", "2026-12-04"), as local midnight, or null. The digest writes dates
+ * as dates, never "tomorrow", which is what makes this possible. Exported for tests.
+ */
+export function dateIn(text) {
+  const t = String(text ?? '').toLowerCase()
+  let m = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(t)
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime()
+  const mon = `(${MONTHS.join('|')})`
+  m = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${mon}\\s+(\\d{4})\\b`).exec(t)
+  if (m) return new Date(Number(m[3]), MONTHS.indexOf(m[2]), Number(m[1])).getTime()
+  m = new RegExp(`\\b${mon}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`).exec(t)
+  if (m) return new Date(Number(m[3]), MONTHS.indexOf(m[1]), Number(m[2])).getTime()
+  return null
+}
+
+/** Memories whose date falls between today and a week from now, soonest first. Exported for tests. */
+export function dueSoon(memories, now = Date.now(), days = 7) {
+  const today = new Date(now)
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const end = start + days * 86_400_000
+  return memories
+    .map((m) => ({ m, at: dateIn(m.text) }))
+    .filter((x) => x.at !== null && x.at >= start && x.at <= end)
+    .sort((a, b) => a.at - b.at)
+    .map((x) => x.m)
+}
+
+/** What the bridge records as the "question" of a turn Monday opened itself. */
+export const OPENER_MARK = '(Monday opened the conversation)'
+
+const OPENER_GAP_MS = 4 * 3600_000
+const OPENER_LOOKBACK_MS = 14 * 86_400_000
+
+/**
+ * Whether Monday should speak first when you switch it on, and what it should
+ * have in mind. Null means stay quiet: nothing open, nothing due, or it already
+ * opened a conversation in the last four hours (a friend who greets you every
+ * time you walk past is not a friend). Exported for tests.
+ */
+export function openerPlan({ session = null, now = Date.now(), env = process.env } = {}) {
+  if (/^(0|off|false|no)$/i.test(String(env.MONDAY_OPENER ?? ''))) return null
+  if (now - Number(getMeta('last_opener') ?? 0) < OPENER_GAP_MS) return null
+  const last = listEpisodes(3).find((e) => e.session !== session && now - e.ended < OPENER_LOOKBACK_MS) ?? null
+  const due = dueSoon(listMemories(1000), now)
+  if (!last && !due.length) return null
+  const lines = [
+    '[Monday speaks first. They have just switched you on and have not said anything yet.',
+    'Greet them in one or two short spoken sentences, the way a friend who remembers would.',
+    'If something below is open or coming up, bring up the one that matters most and offer one concrete next step, as your one question.',
+    'Do not list things, do not mention memory or notes, and ask at most one question.]',
+  ]
+  if (due.length) lines.push(`Coming up: ${due.slice(0, 3).map((m) => m.text).join(' / ')}`)
+  if (last) lines.push(`Your last conversation, ${ago(last.ended, now)}: ${last.summary}`)
+  lines.push(`It is ${new Date(now).toLocaleString('en-GB', { weekday: 'long', hour: 'numeric', minute: '2-digit' })} now.`)
+  return { instruction: lines.join('\n'), due: due.map((m) => m.text), last: last?.summary ?? null }
+}
+
 /** The digest prompt. Exported for tests. */
 export function digestPrompt(transcript, known, previous, today = new Date()) {
   return `You are the long-term memory of Monday, a personal voice assistant that talks with one person. Below is part of a conversation between them. Decide what is worth remembering about this person for future conversations, the way a thoughtful friend would.
@@ -241,7 +303,7 @@ Keep:
 - people in their life and work: names, roles, how they relate to them
 - projects, goals, plans, deadlines and decisions
 - preferences, likes, dislikes, habits and routines
-- how they want Monday to behave. Any correction or complaint ("no, I meant", "don't do that", "too long", "stop asking") becomes kind "rule", written as an instruction to Monday ("Keep answers to one sentence unless asked for more").
+- how they want Monday to behave. Any correction or complaint ("no, I meant", "don't do that", "too long", "stop asking") becomes kind "rule", written as an instruction to Monday (for example "Stop suggesting paid tools").
 
 Skip:
 - small talk and one-off questions with no lasting meaning (a definition, the weather, a quick sum)
@@ -249,7 +311,7 @@ Skip:
 - passwords, keys, card or account numbers and other secrets
 - guesses: only what the person said or clearly showed
 
-Write each memory as one short sentence that still makes sense months from now. Leave out the subject when it is clearly them ("Prefers TypeScript to JavaScript", "Riya is their co-founder at ONJI"). Write dates as dates, never "tomorrow". keywords: three to eight words someone might use later when this memory matters, including names and related words that are not in the sentence. importance: 5 central to who they are, or a rule they set; 4 an active project, a person close to them or a strong preference; 3 useful context; 2 minor; 1 trivia. A conversation usually yields between zero and five memories, and zero is a fine answer. replaces is 0 for a new memory.
+Write each memory as one short sentence that still makes sense months from now. Leave out the subject when it is clearly them (for example "Prefers tea to coffee", "Meera is their manager"). Write dates as dates, never "tomorrow". keywords: three to eight words someone might use later when this memory matters, including names and related words that are not in the sentence. importance: 5 central to who they are, or a rule they set; 4 an active project, a person close to them or a strong preference; 3 useful context; 2 minor; 1 trivia. A conversation usually yields between zero and five memories, and zero is a fine answer. replaces is 0 for a new memory.
 
 Already remembered, possibly related. Do not repeat these. If the conversation updates or corrects one, return the new version with replaces set to its id. If it shows one is no longer true and nothing replaces it, put its id in outdated.
 ${known.length ? known.map(line).join('\n') : '(nothing related yet)'}
@@ -284,13 +346,22 @@ ${episodes.length ? episodes.map((e) => `- ${new Date(e.ended).toLocaleDateStrin
  * Files a digest's answer: new memories, updates, outdated ones removed, and
  * the episode. Validates everything the model sent. Exported for tests.
  */
-export function applyDigest(out, { session, started, turns, known }) {
+export function applyDigest(out, { session, started, turns, known, heard = null }) {
   const knownIds = new Set(known.map((m) => m.id))
-  const result = { added: [], updated: [], removed: [], episode: null }
+  const result = { added: [], updated: [], removed: [], episode: null, dropped: [] }
   const all = listMemories(1000)
+  // Grounding: a memory must share at least one word with what the person
+  // actually said. Measured 2026-12-01: the local model filed the prompt's own
+  // examples ("Riya is their co-founder") and Monday's own lines as facts
+  // about you from a conversation in which you said nothing.
+  const said = heard === null ? null : new Set(memoryWords(heard))
   for (const raw of Array.isArray(out?.memories) ? out.memories : []) {
     const text = tidy(raw?.text)
     if (text.length < 3 || SECRET.test(text) || SECRET.test(String(raw?.keywords ?? ''))) continue
+    if (said && !memoryWords(text).some((w) => said.has(w))) {
+      result.dropped.push(text)
+      continue
+    }
     const kind = KINDS_HEARD.includes(raw?.kind) ? raw.kind : 'fact'
     const importance = Math.min(5, Math.max(1, Math.round(Number(raw?.importance) || 3)))
     const keywords = tidy(raw?.keywords).slice(0, 160)
@@ -460,6 +531,7 @@ export function createBrain({
   env = process.env,
   fetcher = fetch,
   lanesFn = lanes,
+  runCli = runCliLane,
   timers = true,
 } = {}) {
   const buffers = new Map()
@@ -476,7 +548,20 @@ export function createBrain({
       const list = await lanesFn({ env, fetcher }).catch(() => [])
       const pick = (id) => list.find((l) => l.id === id && l.available)
       const lane = choice === 'auto' ? (pick('local') ?? pick('free')) : pick(choice)
-      if (lane?.id === 'local' && localBackend(env) === 'llama') {
+      if (lane?.id === 'antigravity' || lane?.id === 'codex-cli') {
+        // Gemini (through Antigravity) or Codex: one read-only CLI run that
+        // must answer with the JSON object alone.
+        try {
+          const r = await runCli(
+            lane.id,
+            `${prompt}\n\nAnswer with one JSON object only, no prose and no code fence, matching this JSON schema:\n${JSON.stringify(schema)}`,
+            { env },
+          )
+          return { out: parseJson(r.text), lane: lane.id }
+        } catch (err) {
+          console.warn(`[monday] brain: ${lane.id} could not think (${String(err?.message ?? err).slice(0, 120)}); using Claude`)
+        }
+      } else if (lane?.id === 'local' && localBackend(env) === 'llama') {
         try {
           // Grammar-constrained: the model can only produce JSON matching the schema.
           const r = await llamaChat(
@@ -509,7 +594,7 @@ export function createBrain({
           if (choice !== 'auto') throw err
         }
       } else if (choice !== 'auto') {
-        throw new Error(`MONDAY_BRAIN_LANE is ${choice}, which is not available right now`)
+        console.warn(`[monday] brain: MONDAY_BRAIN_LANE is ${choice}, which is not available right now; using Claude`)
       }
     }
     if (!structured) throw new Error('no lane can think right now')
@@ -592,11 +677,23 @@ export function createBrain({
     clearTimeout(b.timer)
     b.busy = true
     const turns = b.turns.splice(0)
+    // Only what the person said can teach Monday anything about them. A
+    // session where Monday spoke first and nobody answered is not filed.
+    const heard = turns
+      .filter((t) => t.q !== OPENER_MARK)
+      .map((t) => t.q)
+      .join(' ')
+    if (!heard.trim()) {
+      b.busy = false
+      return null
+    }
     try {
-      const transcript = turns.map((t) => `User: ${clip(t.q, 1500)}\nMonday: ${clip(t.a, 1500)}`).join('\n\n')
-      const known = related(turns.map((t) => t.q).join(' '), listMemories(1000), 30)
+      const transcript = turns
+        .map((t) => (t.q === OPENER_MARK ? `Monday (speaking first): ${clip(t.a, 1500)}` : `User: ${clip(t.q, 1500)}\nMonday: ${clip(t.a, 1500)}`))
+        .join('\n\n')
+      const known = related(heard, listMemories(1000), 30)
       const { out, lane } = await think(digestPrompt(transcript, known, getEpisode(session)), DIGEST_SCHEMA)
-      const r = applyDigest(out, { session, started: b.started, turns: b.total, known })
+      const r = applyDigest(out, { session, started: b.started, turns: b.total, known, heard })
       note('memory', {
         action: 'learned',
         lane,
@@ -667,5 +764,17 @@ export function createBrain({
 
   const lastReflection = () => Number(getMeta('last_reflection') ?? 0) || null
 
-  return { recall, command, observe, digest, close, reflect, think, lastReflection }
+  /** The opener for a new conversation, or null; marks the time when there is one. */
+  function opener(session) {
+    let plan = null
+    try {
+      plan = openerPlan({ session, env })
+    } catch (err) {
+      console.warn('[monday] brain opener failed:', err?.message ?? err)
+    }
+    if (plan) setMeta('last_opener', Date.now())
+    return plan
+  }
+
+  return { recall, command, observe, digest, close, reflect, think, lastReflection, opener }
 }
