@@ -14,6 +14,8 @@
  *   propose_plan  hand Monday a multi-step task; the user approves it on screen
  *   plan_status   follow a plan's steps and results
  *   recall_plans  plans that worked before for a similar task
+ *   recall_memory what Monday knows about the user that bears on a topic
+ *   remember      tell Monday something about the user worth keeping
  *   search_outputs  search what is saved on the Outputs page
  *   handoff       open ChatGPT, Gemini, Claude or Canva with a prompt copied; the user sends it
  *
@@ -249,6 +251,48 @@ server.registerTool(
           .map((m) => `#${m.id} (${Math.round(m.score * 100)}% similar, reused ${m.uses}x): ${m.task}\n${JSON.stringify(m.steps)}`)
           .join('\n\n'),
       )
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'recall_memory',
+  {
+    title: 'What Monday knows about the user',
+    description:
+      "Read what Monday remembers about the user that bears on a topic: people, projects, preferences, and the rules " +
+      'they set for how they want to be helped. Use it before doing work for them, so it fits what they already decided.',
+    inputSchema: { topic: z.string().describe('What the work is about; an empty string returns their rules and core facts.') },
+    annotations: { readOnlyHint: true },
+  },
+  async ({ topic }) => {
+    try {
+      const { memory } = await call(`/jobs/brain?q=${encodeURIComponent(topic)}`)
+      return ok(memory || 'Monday does not remember anything about that yet.')
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'remember',
+  {
+    title: 'Tell Monday something worth keeping',
+    description:
+      'Store one fact about the user in Monday\'s long-term memory, as one short sentence ("Prefers Hindi for voice notes"). ' +
+      'Only what the user said or clearly showed; never secrets. They can see and delete it on the Memory page.',
+    inputSchema: {
+      text: z.string().min(3).max(280),
+      kind: z.enum(['rule', 'person', 'project', 'preference', 'fact', 'event']).optional(),
+    },
+  },
+  async ({ text, kind }) => {
+    try {
+      await call('/jobs/remember', { text, kind })
+      return ok('Kept. It shows on the Memory page.')
     } catch (err) {
       return fail(err)
     }

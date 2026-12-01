@@ -17,6 +17,12 @@ const MAP = [
   ['lanes.claude.effort', 'JARVIS_EFFORT'],
   ['lanes.local.model', 'MONDAY_LOCAL_MODEL'],
   ['lanes.local.ollama_url', 'MONDAY_OLLAMA_URL'],
+  ['lanes.local.backend', 'MONDAY_LOCAL_BACKEND'],
+  ['lanes.local.llama_model', 'MONDAY_LLAMA_MODEL'],
+  ['lanes.local.llama_server', 'MONDAY_LLAMA_SERVER'],
+  ['lanes.local.context', 'MONDAY_LLAMA_CTX'],
+  ['lanes.local.threads', 'MONDAY_LLAMA_THREADS'],
+  ['lanes.local.idle_ms', 'MONDAY_LLAMA_IDLE_MS'],
   ['lanes.router_model', 'MONDAY_ROUTER_MODEL'],
   ['lanes.free.provider', 'MONDAY_FREE_PROVIDER'],
   ['lanes.codex.model', 'MONDAY_CODEX_MODEL'],
@@ -31,6 +37,8 @@ const MAP = [
   ['allowlists.shell', 'MONDAY_SHELL_ALLOW', (v) => [].concat(v).join(',')],
   ['allowlists.file_roots', 'MONDAY_FILE_ROOTS', (v) => [].concat(v).join(';')],
   ['allowlists.shell_timeout_ms', 'MONDAY_SHELL_TIMEOUT_MS'],
+  ['brain.lane', 'MONDAY_BRAIN_LANE'],
+  ['brain.idle_ms', 'MONDAY_BRAIN_IDLE_MS'],
 ]
 
 const at = (obj, path) => path.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj)

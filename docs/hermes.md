@@ -5,12 +5,16 @@ it remembers and learns, and it decides which model does each piece of work.
 Monday runs that work on its lanes, records it, and shows it on screen.
 
 ```
-Phone / Telegram ──> Hermes (brain: an Ollama cloud or free API model)
-                        │ MCP: list_lanes · ask_lane · save_output
+Phone / Telegram ──> Hermes ──(its brain)──> Monday /v1 ──> llama-server (LFM3 1.7B, on this laptop)
+                        │ MCP: list_lanes · ask_lane · recall_memory · …
                         ▼
-                   Monday bridge ──> Claude · Codex · Antigravity · free API · Ollama
+                   Monday bridge ──> Claude · Codex · Antigravity · free API · local
                         └─> Activity drawer, data/monday.db, Outputs page
 ```
+
+No Ollama: the model runs on llama.cpp's own server, which Monday's bridge
+starts when Hermes or Monday first needs it and stops after ten idle minutes.
+One copy of the model in memory serves both.
 
 ## What Monday gives Hermes
 
@@ -23,6 +27,8 @@ Phone / Telegram ──> Hermes (brain: an Ollama cloud or free API model)
 | `plan_status(id)` | Each step's state and output so far |
 | `recall_plans(task)` | Plans that finished cleanly before for a similar task, with their steps |
 | `search_outputs(query)` | Search everything on the Outputs page (stored by the bridge in SQLite and `data/outputs/`) |
+| `recall_memory(topic)` | What Monday remembers about you that bears on a topic, with the rules you set |
+| `remember(text, kind?)` | Store one fact about you in Monday's memory; it shows on the Memory page |
 | `handoff(app, prompt, image?)` | Opens ChatGPT (web or the desktop app, which Monday pastes into without pressing Enter), Gemini, Claude (web) or Canva with the prompt copied; **you** paste it and press Enter. Downloads and copied chat links come back to Outputs. `image: true` makes it an image job with versions |
 
 Lanes: `claude-cli` (Claude plan), `codex-cli` (ChatGPT plan), `antigravity`
@@ -39,11 +45,37 @@ is paused automatically, for an hour or ten minutes, so work stops going there.
    secret the MCP server uses to reach the bridge. Never commit or share it.
 2. Install Hermes with the PowerShell command from its
    [Windows guide](https://hermes-agent.nousresearch.com/docs/user-guide/windows-native).
-3. Give Hermes a brain. For a light laptop, an Ollama cloud model
-   (`ollama signin`) or a free API key. Check
-   [ollama.com/pricing](https://ollama.com/pricing): some cloud models need
-   paid credits (Monday saw `402 Payment Required` from `glm-5.3-flash:cloud`
-   on the free plan on 2026-11-30).
+3. Give Hermes Monday's local model as its brain (set up on 2026-12-01):
+
+   - `data/llama/<build>/llama-server.exe`: the CPU build from
+     [llama.cpp's releases](https://github.com/ggml-org/llama.cpp/releases)
+     (b12898 here).
+   - `data/models/LFM3-1.7B-Q4_K_M.gguf` from
+     [LiquidAI/LFM3-1.7B-GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF).
+   - In Hermes's `.env`: `MONDAY_BRIDGE_TOKEN=<contents of data/bridge-token>`.
+   - Then:
+
+     ```
+     hermes config set model.provider custom
+     hermes config set model.base_url http://127.0.0.1:8787/v1
+     hermes config set model.default lfm3-1.7b
+     hermes config set model.context_length 65536
+     hermes config set model.api_key '${MONDAY_BRIDGE_TOKEN}'
+     ```
+
+   Keep Hermes's toolsets small. With all of them on, Hermes sends about
+   10,800 tokens of instructions per request, which took about four minutes
+   to read on this CPU, and the 1.7B model failed to call Monday's tools.
+   With only `monday`, `memory`, `cronjob` and `clarify` it sends about 3,900
+   tokens: the first reply took about a minute and later ones 10 to 20
+   seconds, with tool calls working.
+
+   ```
+   hermes tools disable --platform cli web browser terminal file code_execution vision image_gen tts skills todo session_search connections delegation computer_use
+   ```
+
+   (and the same with `--platform telegram`). `hermes tools enable <name>`
+   puts any of them back.
 4. Add Monday to Hermes's `config.yaml` (documented as `~/.hermes/config.yaml`;
    on native Windows check where your install keeps it):
 
@@ -55,6 +87,7 @@ is paused automatically, for an hour or ten minutes, so work stops going there.
        timeout: 600   # seconds; Claude and Codex jobs can take a few minutes
    ```
 
+   Or: `hermes mcp add monday --command node --args C:/Users/araji/AI/Monday/bridge/mcp.mjs`.
    Then run `/reload mcp` in Hermes. The tools appear as
    `mcp__monday__ask_lane` and so on.
 5. For your phone: create a Telegram bot with BotFather, put its token in
@@ -64,5 +97,5 @@ is paused automatically, for an hour or ten minutes, so work stops going there.
    needs the web or careful reasoning goes to claude-cli. Quick rewrites and
    summaries go to free."
 
-Monday has to be running (`npm start`) for Hermes to use it; if it is not,
-the tools say so.
+Monday has to be running (`npm start`) for Hermes to use it, both for its
+tools and for its brain at `/v1`; if it is not, Hermes cannot answer.

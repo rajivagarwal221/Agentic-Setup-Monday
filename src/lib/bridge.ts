@@ -6,6 +6,7 @@ import { useLanes, type Lane } from './lanes'
 import { usePlans, type Plan, type MemoryItem } from './plans'
 import { useHandoffs, type Handoff } from './handoffs'
 import { saveReply, useOutputs, type Output } from './outputs'
+import { useBrain } from './memory'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -248,6 +249,9 @@ function dispatch(ws: WebSocket) {
       // Saved by the bridge itself (a lane answer, a download, a plan's
       // save step, another window): it is already stored, so only show it.
       useOutputs.getState().ingest(msg.item)
+    } else if (msg.type === 'brain_changed') {
+      // Something was remembered, forgotten or tidied: refresh the Memory page if it is open.
+      if (useBrain.getState().open) void useBrain.getState().load()
     } else if (msg.type === 'plan_memory' && Array.isArray(msg.items)) {
       usePlans.getState().setMemory(msg.items)
     } else if (msg.type === 'plan_error') {

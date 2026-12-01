@@ -93,6 +93,34 @@ export async function openState(file = join(ROOT, 'monday.db')) {
         updated INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS outputs_created ON outputs(created);
+      -- The brain (bridge/brain.mjs): what Monday knows about you, one short
+      -- sentence per row. words holds the text's and keywords' content words,
+      -- for recall. source is who put it there: conversation, you, reflection.
+      CREATE TABLE IF NOT EXISTS memories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        keywords TEXT NOT NULL DEFAULT '',
+        words TEXT NOT NULL,
+        importance INTEGER NOT NULL DEFAULT 3,
+        source TEXT NOT NULL DEFAULT 'conversation',
+        session TEXT,
+        recalled INTEGER NOT NULL DEFAULT 0,
+        last_recalled INTEGER,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+      );
+      -- One row per conversation: what it was about and what was left open.
+      CREATE TABLE IF NOT EXISTS episodes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session TEXT UNIQUE,
+        summary TEXT NOT NULL,
+        topics TEXT NOT NULL DEFAULT '',
+        turns INTEGER NOT NULL DEFAULT 0,
+        started INTEGER NOT NULL,
+        ended INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS brain_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       -- Plans: the task, its steps, every step's result, and where it got to.
       CREATE TABLE IF NOT EXISTS plans (
         id TEXT PRIMARY KEY,
@@ -311,6 +339,104 @@ export function markMemoryUsed(id) {
 export function forgetPlan(id) {
   if (!db) return false
   return db.prepare('DELETE FROM plan_memory WHERE id = ?').run(id).changes > 0
+}
+
+/* ---------------------------------------------------------------- brain */
+
+export const MEMORY_KINDS = ['rule', 'person', 'project', 'preference', 'fact', 'event', 'pattern']
+
+/** Plural and tense endings off, then the first six letters, so "logos" meets "logo". */
+export const stem = (w) =>
+  w
+    .replace(/ies$/, 'y')
+    .replace(/(s|x|z|ch|sh)es$/, '$1')
+    .replace(/([^s])s$/, '$1')
+    .replace(/(ing|ed)$/, '')
+    .slice(0, 6)
+
+/** Words common enough in speech to say nothing about a memory. */
+const VAGUE = new Set(
+  'want wants need needs like likes know think going really thing things good sure okay yeah yes one two time way something someone people use used work lot well much many'.split(' '),
+)
+
+/** The stems a memory or a question is matched on. Exported for tests. */
+export const memoryWords = (text) => [...new Set(contentWords(text).filter((w) => !VAGUE.has(w)).map(stem))]
+
+export function putMemory({ kind, text, keywords = '', importance = 3, source = 'conversation', session = null }) {
+  if (!db) throw new Error('the event log is not available, so Monday cannot remember anything')
+  const now = Date.now()
+  const r = db
+    .prepare(
+      `INSERT INTO memories (kind, text, keywords, words, importance, source, session, created, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(kind, text, keywords, memoryWords(`${text} ${keywords}`).join(' '), importance, source, session, now, now)
+  return getMemory(Number(r.lastInsertRowid))
+}
+
+export const getMemory = (id) => db?.prepare('SELECT * FROM memories WHERE id = ?').get(id) ?? null
+
+/** Changes text, kind, keywords, importance or source; recomputes the match words. */
+export function patchMemory(id, patch) {
+  const cur = getMemory(id)
+  if (!cur) return null
+  const next = { ...cur }
+  for (const k of ['kind', 'text', 'keywords', 'importance', 'source']) if (patch[k] !== undefined) next[k] = patch[k]
+  db.prepare(
+    'UPDATE memories SET kind = ?, text = ?, keywords = ?, words = ?, importance = ?, source = ?, updated = ? WHERE id = ?',
+  ).run(next.kind, next.text, next.keywords, memoryWords(`${next.text} ${next.keywords}`).join(' '), next.importance, next.source, Date.now(), id)
+  return getMemory(id)
+}
+
+export const deleteMemory = (id) => (db ? db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0 : false)
+
+/** Everything Monday knows and every conversation summary. Returns how many memories went. */
+export function clearMemories() {
+  if (!db) return 0
+  const n = db.prepare('DELETE FROM memories').run().changes
+  db.prepare('DELETE FROM episodes').run()
+  return n
+}
+
+export function listMemories(limit = 1000) {
+  if (!db) return []
+  return db.prepare('SELECT * FROM memories ORDER BY importance DESC, updated DESC LIMIT ?').all(limit)
+}
+
+export function markRecalled(ids) {
+  if (!db || !ids.length) return
+  const now = Date.now()
+  const stmt = db.prepare('UPDATE memories SET recalled = recalled + 1, last_recalled = ? WHERE id = ?')
+  for (const id of ids) stmt.run(now, id)
+}
+
+/** Creates the session's episode, or rewrites it as the conversation goes on. */
+export function putEpisode({ session, summary, topics = [], turns = 0, started, ended = Date.now() }) {
+  if (!db) return null
+  db.prepare(
+    `INSERT INTO episodes (session, summary, topics, turns, started, ended) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(session) DO UPDATE SET summary = excluded.summary, topics = excluded.topics,
+       turns = excluded.turns, ended = excluded.ended`,
+  ).run(session, summary, topics.join(', '), turns, started, ended)
+  return getEpisode(session)
+}
+
+export const getEpisode = (session) => db?.prepare('SELECT * FROM episodes WHERE session = ?').get(session) ?? null
+
+export function listEpisodes(limit = 30) {
+  if (!db) return []
+  return db.prepare('SELECT * FROM episodes ORDER BY ended DESC LIMIT ?').all(limit)
+}
+
+export const deleteEpisode = (id) => (db ? db.prepare('DELETE FROM episodes WHERE id = ?').run(id).changes > 0 : false)
+
+export const getMeta = (key) => db?.prepare('SELECT value FROM brain_meta WHERE key = ?').get(key)?.value ?? null
+
+export function setMeta(key, value) {
+  db?.prepare('INSERT INTO brain_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+    key,
+    String(value),
+  )
 }
 
 /* -------------------------------------------------------------- outputs */

@@ -20,7 +20,8 @@ function withFile(yaml, fn) {
 test('the example config parses cleanly', () => {
   const { env, warnings } = readConfig('monday.config.example.yaml')
   assert.deepEqual(warnings, [])
-  assert.equal(env.MONDAY_LOCAL_MODEL, 'qwen2.5:3b')
+  assert.equal(env.MONDAY_LLAMA_CTX, '65536')
+  assert.equal(env.MONDAY_LLAMA_IDLE_MS, '600000')
   assert.equal(env.GROQ_MODEL, 'llama-3.3-70b-versatile')
   assert.equal(JSON.parse(env.MONDAY_ROUTES)[0].lane, 'codex-cli')
 })

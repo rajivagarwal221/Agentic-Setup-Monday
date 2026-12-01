@@ -6,6 +6,8 @@ import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
 import { Outputs } from './ui/Outputs'
 import { Activity } from './ui/Activity'
+import { Memory } from './ui/Memory'
+import { useBrain } from './lib/memory'
 import { useActivity } from './lib/activity'
 import { PlanPanel } from './ui/PlanPanel'
 import { usePlans } from './lib/plans'
@@ -625,7 +627,7 @@ export default function App() {
       // The Outputs page owns the keyboard while it is open (Esc closes it).
       // Without this, Esc behind it would also stand Monday down and a stray
       // V would switch his voice while you were reading.
-      if (useOutputs.getState().open || useActivity.getState().open || usePlans.getState().openId) return
+      if (useOutputs.getState().open || useActivity.getState().open || useBrain.getState().open || usePlans.getState().openId) return
 
       // V auditions the next British voice installed on this machine. Which
       // ones exist varies per Mac, so hearing them beats trusting a ranking.
@@ -758,6 +760,7 @@ export default function App() {
       <Boot />
       <Diagnostics />
       <Activity />
+      <Memory />
       <PlanPanel />
       <Outputs />
       <Ignition onStart={() => void powerOn()} />

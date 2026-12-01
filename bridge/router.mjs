@@ -1,5 +1,7 @@
+import { conversation } from './conversation.mjs'
 import { complete, configured, providers } from './models.mjs'
 import { findCli } from './clis.mjs'
+import { localBackend, status as llamaStatus, chat as llamaChat } from './llama.mjs'
 
 /**
  * The router: which lane answers a turn.
@@ -164,8 +166,11 @@ function benchedWhy(lane, now = Date.now()) {
  */
 export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 'claude', fresh = false } = {}) {
   if (!fresh && lanesCache && Date.now() - lanesCache.at < LANES_TTL_MS) return lanesCache.list
-  const pulled = await ollamaModels(fetcher)
-  const localModel = env.MONDAY_LOCAL_MODEL || pulled[0] || null
+  // The local lane runs on llama.cpp when a model is set up in data/ (bridge/llama.mjs);
+  // Ollama is only asked when MONDAY_LOCAL_BACKEND=ollama or nothing is set up.
+  const llama = localBackend(env) === 'llama' ? llamaStatus(env) : null
+  const pulled = llama ? [] : await ollamaModels(fetcher)
+  const localModel = llama ? llama.model : env.MONDAY_LOCAL_MODEL || pulled[0] || null
   // Ollama lists cloud models alongside local ones; they run on Ollama's
   // servers and draw on your Ollama plan, which is worth saying in the picker.
   const localIsCloud = Boolean(localModel && /[:-]cloud$/.test(localModel))
@@ -178,8 +183,10 @@ export async function lanes({ env = process.env, fetcher = fetch, claudeModel = 
       id: 'local',
       label: 'Local',
       model: localModel,
-      available: Boolean(localModel && pulled.includes(localModel)),
-      why: localModel
+      available: Boolean(llama || (localModel && pulled.includes(localModel))),
+      why: llama
+        ? `llama.cpp on this laptop, ${llama.file}${llama.running ? '' : ' (loads on first use)'}`
+        : localModel
         ? pulled.includes(localModel)
           ? localIsCloud
             ? "Ollama cloud: runs on Ollama's servers, uses your Ollama plan"
@@ -290,7 +297,16 @@ export async function route(text, { override = null, env = process.env, fetcher 
   if (rules.yours) return pick(rules.lane, rules.reason, 'your rule')
   const routerModel = env.MONDAY_ROUTER_MODEL || all.find((l) => l.id === 'local')?.model
   const routable = avail.filter((l) => l.id === 'claude-cli' || l.id === 'local' || l.id === 'free')
-  if (routable.length > 1 && ids.has('local') && routerModel && rules.lane !== 'claude-cli' && rules.lane !== 'antigravity') {
+  // The model router is Ollama's; with llama.cpp the rules decide, which also
+  // saves a model call before every cheap answer on a CPU.
+  if (
+    localBackend(env) === 'ollama' &&
+    routable.length > 1 &&
+    ids.has('local') &&
+    routerModel &&
+    rules.lane !== 'claude-cli' &&
+    rules.lane !== 'antigravity'
+  ) {
     try {
       const r = await ollamaRoute(text, routable, routerModel, fetcher)
       return pick(r.lane, r.reason, 'ollama')
@@ -303,13 +319,15 @@ export async function route(text, { override = null, env = process.env, fetcher 
 
 /* ----------------------------------------------------------- cheap lanes */
 
-const CHEAP_SYSTEM = `You are MONDAY, a calm, precise voice assistant with a dry British manner. Your words are read aloud: answer in one to three short sentences of plain speech, no markdown, no lists, no links, no emoji. You have no tools and cannot look anything up; if the request needs that, say so in one sentence. Never apologise.`
+const CHEAP_SYSTEM = `${conversation} Use plain speech without links or markdown. You have no tools. Say when a request needs live information.`
 
 /**
  * Answers one turn on the local or free lane. `history` is the last few
  * exchanges, passed explicitly because these models remember nothing.
  */
-export async function runCheap(decision, text, history, { signal, env = process.env, fetcher = fetch } = {}) {
+export async function runCheap(decision, text, history, { signal, memory = '', env = process.env, fetcher = fetch } = {}) {
+  // What the brain recalled for this turn (bridge/brain.mjs) rides in the system prompt.
+  const system = memory ? `${CHEAP_SYSTEM}\n\n${memory}` : CHEAP_SYSTEM
   const context = history
     .slice(-4)
     .map((h) => `User: ${h.q}\nMonday: ${h.a}`)
@@ -318,13 +336,16 @@ export async function runCheap(decision, text, history, { signal, env = process.
   const merged = (url, opts = {}) =>
     fetcher(url, { ...opts, signal: signal ? AbortSignal.any([opts.signal, signal].filter(Boolean)) : opts.signal })
 
+  if (decision.lane === 'local' && localBackend(env) === 'llama') {
+    return llamaChat({ system, prompt, maxTokens: 400, signal }, env)
+  }
   if (decision.lane === 'local') {
-    return complete({ provider: 'ollama', model: decision.model, prompt, system: CHEAP_SYSTEM, maxTokens: 400 }, env, merged)
+    return complete({ provider: 'ollama', model: decision.model, prompt, system, maxTokens: 400 }, env, merged)
   }
   if (decision.lane === 'free') {
     const [provider, ...rest] = String(decision.model ?? '').split('/')
     if (!providers(env)[provider]) throw new Error(`free lane has no provider (${decision.model})`)
-    return complete({ provider, model: rest.join('/'), prompt, system: CHEAP_SYSTEM, maxTokens: 400 }, env, merged)
+    return complete({ provider, model: rest.join('/'), prompt, system, maxTokens: 400 }, env, merged)
   }
   throw new Error(`no runner for lane ${decision.lane}`)
 }

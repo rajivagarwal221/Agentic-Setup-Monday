@@ -12,6 +12,7 @@ import { Readouts } from './Readouts'
 import { Composer } from './Composer'
 import { OutputsButton } from './Outputs'
 import { ActivityButton } from './Activity'
+import { MemoryButton } from './Memory'
 import { PlansButton } from './PlanPanel'
 
 /**
@@ -75,6 +76,7 @@ export function Hud({ onSend, onStop }: { onSend: (text: string) => void; onStop
         </span>
         <PlansButton />
         <ActivityButton />
+        <MemoryButton />
         <OutputsButton />
       </header>
 

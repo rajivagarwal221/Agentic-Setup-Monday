@@ -82,6 +82,49 @@ function ToolCall({ use, events }: { use: MondayEvent; events: MondayEvent[] }) 
   )
 }
 
+/** What the brain did: remembered, forgot, filed a conversation, or tidied up. */
+function MemoryLine({ d }: { d: Record<string, any> }) {
+  const list = (x: unknown) => (Array.isArray(x) ? (x as string[]) : [])
+  let head = ''
+  let items: string[] = []
+  if (d.action === 'remembered') {
+    head = d.from === 'hermes' ? 'remembered, from Hermes' : 'remembered'
+    items = list(d.items)
+  } else if (d.action === 'forgot') {
+    head = list(d.items).length ? 'forgot' : 'nothing matched to forget'
+    items = list(d.items)
+  } else if (d.action === 'refused') head = 'not kept: it looked like a password, key or card number'
+  else if (d.action === 'kept') head = 'nothing deleted: clearing all memory is on the Memory page'
+  else if (d.action === 'learned') {
+    const a = list(d.added).length
+    const u = list(d.updated).length
+    const r = list(d.removed).length
+    head = a + u + r ? `filed the conversation: ${a} new, ${u} updated, ${r} outdated` : 'filed the conversation: nothing new to keep'
+    items = [...list(d.added), ...list(d.updated)]
+  } else if (d.action === 'reflected') {
+    head = `tidied memory: ${d.merged ?? 0} merged, ${d.dropped ?? 0} dropped, ${list(d.patterns).length} patterns noticed`
+    items = list(d.patterns)
+  }
+  return (
+    <div className="act-mem">
+      <div className="act-route">
+        <span className="out-chip">memory</span>
+        <span className="act-route-model">
+          {head}
+          {d.lane ? ` · ${String(d.lane)}` : ''}
+        </span>
+      </div>
+      {items.length > 0 && (
+        <ul className="act-mem-items">
+          {items.slice(0, 6).map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 /** Renders one level of the tree: top-level events, or a subagent's. */
 function Events({ events, all }: { events: MondayEvent[]; all: MondayEvent[] }) {
   return (
@@ -139,6 +182,8 @@ function Events({ events, all }: { events: MondayEvent[]; all: MondayEvent[] }) 
                 <span className="act-route-model">from {String(e.data.model)} · {String(e.data.path).split(/[\\/]/).pop()}</span>
               </div>
             )
+          case 'memory':
+            return <MemoryLine key={k} d={e.data} />
           case 'output_saved':
             return (
               <div key={k} className="act-step">

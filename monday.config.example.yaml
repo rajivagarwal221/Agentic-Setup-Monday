@@ -11,7 +11,15 @@ lanes:
     model: claude-opus-5        # JARVIS_MODEL
     effort: high                # JARVIS_EFFORT
   local:
-    model: qwen2.5:3b           # an Ollama model you have pulled (MONDAY_LOCAL_MODEL)
+    # llama.cpp, no Ollama: llama-server.exe under data/llama/<build>/ and a
+    # .gguf under data/models/ are found on their own. Started on first use,
+    # stopped when idle; Hermes shares it at http://127.0.0.1:8787/v1.
+    # llama_model: C:/Users/you/AI/Monday/data/models/LFM3-1.7B-Q4_K_M.gguf
+    context: 65536              # tokens; Hermes needs about 64K
+    # threads: 8
+    idle_ms: 600000             # stop after 10 minutes unused, freeing the RAM
+    # backend: ollama           # to use Ollama instead, with:
+    # model: qwen3.5:4b         # an Ollama model you have pulled (MONDAY_LOCAL_MODEL)
     # ollama_url: http://127.0.0.1:11434
   # router_model: qwen2.5:1.5b  # the Ollama model that makes routing decisions
   free:
@@ -50,3 +58,10 @@ allowlists:
   #   - C:/Users/you/AI
   #   - C:/Users/you/Documents
   shell_timeout_ms: 60000
+
+brain:
+  # Which lane reads conversations to file memories and tidies them once a
+  # day. auto: your local model, then a free API, then Claude.
+  lane: auto                    # auto | local | free | claude-cli
+  # Quiet time after which a conversation is read and filed, in milliseconds.
+  idle_ms: 180000

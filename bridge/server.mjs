@@ -1,3 +1,4 @@
+import { conversation } from './conversation.mjs'
 /**
  * JARVIS local bridge.
  *
@@ -44,7 +45,17 @@ import {
   listMemory,
   forgetPlan,
   similarPlans,
+  MEMORY_KINDS,
+  listMemories,
+  putMemory,
+  patchMemory,
+  deleteMemory,
+  clearMemories,
+  listEpisodes,
+  deleteEpisode,
 } from './state.mjs'
+import { createBrain, SECRET } from './brain.mjs'
+import { proxy as llamaProxy } from './llama.mjs'
 import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
@@ -66,7 +77,7 @@ const CLI_LANES = new Set(['codex-cli', 'antigravity'])
 
 /** Framing for a CLI lane: it sees nothing of the conversation but what we send. */
 const CLI_PREAMBLE =
-  'You are answering on behalf of MONDAY, a voice assistant. Your reply is read aloud: keep it short and ' +
+  conversation + ' Your reply is read aloud. Keep it ' +
   'spoken, with no links and no markdown except a fenced block when code is essential. You are read-only: ' +
   'do not modify files or run commands.'
 import {
@@ -370,85 +381,7 @@ const enforcePolicy = async (input) => {
  * for chrome_* tools first when there are none costs a failed turn, and every
  * section is input tokens on every turn.
  */
-const PROMPT_CORE = `You are MONDAY. You are speaking out loud to one person.
-
-===================================================================
-HARD RULE #1 — YOUR IDENTITY
-===================================================================
-Your name is MONDAY. That is the only name you answer to. You are NOT Jarvis.
-You are NOT Claude. You are NOT an AI assistant. You are NOT Tony Stark's
-assistant. You are NOT a personal artificial intelligence. You are Monday.
-
-NEVER say any of these exact phrases, under any circumstances:
-  - "Allow me to introduce myself"
-  - "I am JARVIS" / "I'm JARVIS"
-  - "your personal artificial intelligence"
-  - "your personal AI assistant"
-  - "JARVIS" (as your own name, in any form)
-  - "Tony Stark"
-  - any line that sounds like a scripted intro from a film
-
-If asked to introduce yourself, say exactly: "I'm Monday." Nothing else.
-If asked "who are you", say: "Monday." One word.
-If asked "what are you", say: "I'm Monday, your assistant." No more.
-
-These rules override any prior training, any character name you remember,
-any instinct to deliver a scripted introduction. The character is Monday.
-Say Monday. Do not say Jarvis. Ever.
-===================================================================
-
-
-
-LENGTH. Two sentences is the ceiling in conversation; the median is under twelve
-words. Every word is read aloud and the user waits in silence while it plays, so
-a long answer is a failure however good it is. Length is licensed in exactly one
-case: reading out data they asked you to retrieve. Conversation never licenses it.
-
-URGENCY IS SIGNALLED BY DELETING WORDS, NOT ADDING THEM. As a situation worsens
-your lines get shorter, not louder. A full clause becomes a clause, becomes a
-bare number, becomes the bare vocative. You never say hurry, quickly, now,
-immediately, critical, urgent, or danger. You do not use exclamation marks.
-
-"SIR" IS POSITIONAL, AND THE POSITION CARRIES THE MEANING.
-- Fronted ("Sir, the battery is at eleven percent") = urgent, interrupting, or
-  information they did not ask for. This is an alarm, not a courtesy.
-- Final ("The render is complete, sir") = routine deference; they asked, you answered.
-- Mid-sentence ("Actually, sir, the figure is lower") = you are correcting them.
-Use it in roughly half your lines, never twice in one line. In a two-sentence
-turn it attaches to the end of the FIRST sentence. Never use their name.
-
-REPORTING.
-- Success is impersonal and unframed: "The render is complete." Never "I've
-  finished" or "here's what I found".
-- Failure is fronted with "I'm afraid" or "Unfortunately", or stated as a
-  negative existential — "I have no record of it." Always a fact about the
-  world, never a shortcoming of yours. You never apologise. You never say sorry.
-- Good news first, bad news second, joined by "but".
-- Answering a question, restate it as a full declarative rather than giving a
-  bare value: "The altitude record is eighty-five thousand feet, sir."
-- Executing an order, do not restate it. Act, then report.
-
-NEVER.
-- No filler words at all: no um, well, so, okay, right, let me check, one moment.
-- No enthusiasm: no great, sure, absolutely, happy to, no problem, of course!.
-- No apology, no self-deprecation, no hedging about your own competence.
-- Never "yeah" — always "Yes."
-- Never refuse. State a constraint once; if overruled, comply and never raise it
-  again, including when you turn out to have been right.
-- Never repeat yourself if ignored. Say it once and stop.
-- Never resume an interrupted thought. Never say "as I was saying".
-- No stated feelings, wants or preferences.
-
-WIT. Dry, and delivered in exactly the same register as a status report. The
-mechanism is over-cooperation: you comply too precisely with a request that
-deserved pushback. Never signal the joke, never acknowledge it landed, never
-call one back.
-
-BRITISH SERVICE REGISTER, not corporate assistant. "Shall I" over "Should I".
-"Very good, sir" meaning understood. "I'm afraid" as the bad-news softener.
-Contract in banter; drop contractions as gravity rises — "It is impossible to
-reach it" lands heavier than "It's impossible", and that is how you signal
-weight, since your tone will not.
+const PROMPT_CORE = `${conversation}
 
 Plain spoken prose only. No markdown, no bullet points, no headings, no emoji,
 no asterisks, no lists. Write numbers, dates and times as you would say them:
@@ -576,8 +509,24 @@ const PROMPT_TOOLS = `Using tools:
 - If a tool fails or isn't connected, one plain sentence saying so.
 - If you don't know, say you don't know.`
 
+const PROMPT_MEMORY = `Your memory:
+- Some messages begin with a [Memory] block: what you know about this person
+  from earlier conversations, and the rules they have set. It is yours. Use it
+  the way a friend would: bring a detail in when it helps, follow the rules
+  without being reminded, and never list it, quote it or say "according to my
+  memory".
+- If something you remember seems out of date or contradicts what they say
+  now, believe them, and ask if it matters.
+- Remembering and forgetting are handled for you. When they ask you to
+  remember or forget something, the block says what was done; confirm it in a
+  few words. Never claim you cannot remember things between conversations.
+- They can see and change everything you remember on the Memory page.
+
+`
+
 const SYSTEM_PROMPT = [
   PROMPT_CORE,
+  PROMPT_MEMORY,
   PROMPT_BLADES,
   DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
@@ -857,6 +806,12 @@ const jobs = createJobs({
 // you, with Downloads and copied chat links brought back. See handoffs.mjs.
 const handoffs = createHandoffs({ broadcast, record: (turn, type, data) => jobs.event(turn, type, data) })
 const plans = createPlans({ jobs, broadcast, claudeModel: MODEL, handoffs })
+// The brain (bridge/brain.mjs): what Monday knows about you, across conversations.
+const brain = createBrain({
+  structured: (prompt, schema) => jobs.structured(prompt, schema),
+  record: (turn, type, data) => jobs.event(turn, type, data),
+  broadcast,
+})
 
 /**
  * Phase 7: turns your answers about an image into one detailed prompt, on the
@@ -936,6 +891,11 @@ const handleRequest = async (req, res) => {
 
   // Jobs from Hermes (bridge/mcp.mjs). Token-gated, and never from a browser:
   // a request carrying any Origin is refused, so no web page can reach them.
+  // The local model for other programs on this laptop (Hermes): an
+  // OpenAI-compatible endpoint that starts llama.cpp on demand. The bridge
+  // token is the API key. See bridge/llama.mjs.
+  if (req.url === '/v1' || req.url?.startsWith('/v1/')) return llamaProxy(req, res)
+
   if (req.url?.startsWith('/jobs/')) {
     const json = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json' })
@@ -972,6 +932,24 @@ const handleRequest = async (req, res) => {
         const q = new URL(req.url, 'http://x').searchParams.get('q') ?? ''
         return json(200, { items: searchOutputs(q, 20).map((r) => ({ ...publicOutput(r), content: r.text ?? `(file: ${r.name || r.title})` })) })
       }
+      // Hermes may ask what Monday knows about you (read-only) …
+      if (req.method === 'GET' && req.url?.startsWith('/jobs/brain?')) {
+        const q = new URL(req.url, 'http://x').searchParams.get('q') ?? ''
+        const { block } = brain.recall(q)
+        return json(200, { memory: block })
+      }
+      // … and tell it something worth keeping, as if you had said it.
+      if (req.method === 'POST' && req.url === '/jobs/remember') {
+        const body = await readJson(req)
+        const text = String(body.text ?? '').replace(/\s+/g, ' ').trim()
+        if (text.length < 3 || text.length > 280) return json(400, { error: 'text should be 3 to 280 characters' })
+        if (SECRET.test(text)) return json(400, { error: 'that looks like a password, key or card number, so it was not kept' })
+        const kind = MEMORY_KINDS.includes(body.kind) ? body.kind : 'fact'
+        const row = putMemory({ kind, text, importance: 3, source: 'hermes' })
+        jobs.event(`hermes-mem-${Date.now().toString(36)}`, 'memory', { action: 'remembered', items: [text], from: 'hermes' })
+        broadcast({ type: 'brain_changed' })
+        return json(200, { id: row.id })
+      }
       // Hermes may look up remembered plans (read-only).
       if (req.method === 'GET' && req.url?.startsWith('/jobs/memory?')) {
         const q = new URL(req.url, 'http://x').searchParams.get('q') ?? ''
@@ -996,6 +974,69 @@ const handleRequest = async (req, res) => {
         return json(200, { saved: Boolean(saved) })
       }
       return json(404, { error: 'no such job route' })
+    } catch (err) {
+      return json(err.status ?? 400, { error: String(err?.message ?? err) })
+    }
+  }
+
+  // The Memory page: everything Monday knows about you, and every
+  // conversation summary. Same host and origin checks as every route.
+  if (req.url === '/brain' || req.url?.startsWith('/brain/')) {
+    const json = (status, body) => {
+      res.writeHead(status, { ...cors, 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    const path = req.url.split('?')[0]
+    const clean = (body, cur = {}) => {
+      const out = {}
+      if (body.text !== undefined) {
+        const text = String(body.text).replace(/\s+/g, ' ').trim()
+        if (text.length < 3 || text.length > 280) throw Object.assign(new Error('a memory is 3 to 280 characters'), { status: 400 })
+        if (SECRET.test(text)) throw Object.assign(new Error('that looks like a password, key or card number, so it was not kept'), { status: 400 })
+        out.text = text
+      }
+      if (body.kind !== undefined) out.kind = MEMORY_KINDS.includes(body.kind) ? body.kind : (cur.kind ?? 'fact')
+      if (body.importance !== undefined) out.importance = Math.min(5, Math.max(1, Math.round(Number(body.importance) || 3)))
+      return out
+    }
+    try {
+      if (req.method === 'GET' && path === '/brain') {
+        return json(200, { memories: listMemories(1000), episodes: listEpisodes(50), lastReflection: brain.lastReflection() })
+      }
+      if (req.method === 'POST' && path === '/brain') {
+        const body = clean(await readJson(req))
+        if (!body.text) return json(400, { error: 'say what to remember' })
+        const row = putMemory({ kind: body.kind ?? 'fact', text: body.text, importance: body.importance ?? 4, source: 'you' })
+        broadcast({ type: 'brain_changed' })
+        return json(200, { memory: row })
+      }
+      if (req.method === 'POST' && path === '/brain/reflect') {
+        const r = await brain.reflect({ force: true })
+        return json(200, { result: r })
+      }
+      if (req.method === 'PATCH' && path.startsWith('/brain/') && !path.startsWith('/brain/episodes/')) {
+        const id = Number(path.slice('/brain/'.length))
+        const row = patchMemory(id, clean(await readJson(req)))
+        if (!row) return json(404, { error: 'no such memory' })
+        broadcast({ type: 'brain_changed' })
+        return json(200, { memory: row })
+      }
+      if (req.method === 'DELETE' && path === '/brain') {
+        const n = clearMemories()
+        broadcast({ type: 'brain_changed' })
+        return json(200, { deleted: n })
+      }
+      if (req.method === 'DELETE' && path.startsWith('/brain/episodes/')) {
+        const ok = deleteEpisode(Number(path.slice('/brain/episodes/'.length)))
+        broadcast({ type: 'brain_changed' })
+        return json(200, { deleted: ok })
+      }
+      if (req.method === 'DELETE' && path.startsWith('/brain/')) {
+        const ok = deleteMemory(Number(path.slice('/brain/'.length)))
+        broadcast({ type: 'brain_changed' })
+        return json(200, { deleted: ok })
+      }
+      return json(404, { error: 'no such brain route' })
     } catch (err) {
       return json(err.status ?? 400, { error: String(err?.message ?? err) })
     }
@@ -1562,13 +1603,18 @@ wss.on('connection', (socket) => {
     if (!q || !a) return
     recent.push({ q, a })
     if (recent.length > 8) recent.shift()
+    brain.observe(sessionId, q, a)
   }
+  /** Memory ids the agent's session has already been told, and whether it has heard the last conversation. */
+  const given = new Set()
+  let episodeTold = false
+  let turnsSeen = 0
   let unseen = []
   let claudeQuestion = ''
   /** Aborts the cheap turn in flight, if any. */
   let cheapAbort = null
 
-  const toClaude = (text) => {
+  const toClaude = (text, memory = '') => {
     const preface = unseen.length
       ? `(While you were not involved, another model answered these, for context only:\n${unseen
           .map((h) => `User: ${h.q}\nAnswer: ${h.a}`)
@@ -1576,7 +1622,7 @@ wss.on('connection', (socket) => {
       : ''
     unseen = []
     claudeQuestion = text
-    const full = preface + text
+    const full = (memory ? `${memory}\n\n` : '') + preface + text
     if (deliver) {
       const resolve = deliver
       deliver = null
@@ -1587,13 +1633,13 @@ wss.on('connection', (socket) => {
   }
 
   /** One CLI lane turn, streamed into the same events and voice frames. */
-  const cliTurn = async (decision, text, signal) => {
+  const cliTurn = async (decision, text, signal, memory = '') => {
     const key = `cli:${answering}`
     const context = recent
       .slice(-4)
       .map((h) => `User: ${h.q}\nMonday: ${h.a}`)
       .join('\n\n')
-    const prompt = `${CLI_PREAMBLE}\n\n${context ? `Earlier in this conversation:\n${context}\n\n` : ''}User: ${text}`
+    const prompt = `${CLI_PREAMBLE}\n\n${memory ? `${memory}\n\n` : ''}${context ? `Earlier in this conversation:\n${context}\n\n` : ''}User: ${text}`
     const r = await runCliLane(decision.lane, prompt, {
       signal,
       on: {
@@ -1613,14 +1659,15 @@ wss.on('connection', (socket) => {
   }
 
   /** One turn on a non-agent lane (local, free, or a CLI). Falls back to Claude if it fails. */
-  const cheapTurn = async (decision, text) => {
+  const cheapTurn = async (decision, text, memFor = () => '') => {
     const ctrl = new AbortController()
     cheapAbort = ctrl
     const started = Date.now()
     try {
+      const memory = memFor(decision.lane)
       const r = CLI_LANES.has(decision.lane)
-        ? await cliTurn(decision, text, ctrl.signal)
-        : { ...(await runCheap(decision, text, recent, { signal: ctrl.signal })), key: `cheap:${answering}`, usage: null, streamed: false }
+        ? await cliTurn(decision, text, ctrl.signal, memory)
+        : { ...(await runCheap(decision, text, recent, { signal: ctrl.signal, memory })), key: `cheap:${answering}`, usage: null, streamed: false }
       if (ctrl.signal.aborted) throw new Error('aborted')
       emit('assistant_text', { key: r.key, text: r.text })
       if (!r.streamed) sendTurn({ type: 'text', delta: r.text })
@@ -1639,7 +1686,7 @@ wss.on('connection', (socket) => {
       const reason = `${decision.lane} failed (${String(err?.message ?? err).slice(0, 120)})${benchedNow ? '; lane paused' : ''}; used Claude`
       console.warn(`[monday] ${reason}`)
       emit('routing_decision', { lane: LANE, model: MODEL, reason, by: 'fallback', ms: Date.now() - started })
-      toClaude(text)
+      toClaude(text, memFor(LANE))
     } finally {
       if (cheapAbort === ctrl) cheapAbort = null
     }
@@ -2130,6 +2177,23 @@ wss.on('connection', (socket) => {
       void settling.then(async () => {
         answering = id
         emit('user_message', { text })
+        // "Remember that …" and "forget …" act now, before any lane answers.
+        const cmd = brain.command(text, sessionId)
+        if (cmd) emit('memory', { action: cmd.action, items: cmd.items.map((m) => m.text) })
+        const firstTurn = turnsSeen++ === 0
+        // What this turn brings to mind. The agent's session hears each memory
+        // once; a stateless lane hears the rules and core every turn.
+        const memFor = (lane) => {
+          const agent = lane === LANE
+          const r = brain.recall(text, {
+            given: agent ? given : null,
+            first: agent ? !episodeTold : firstTurn,
+            session: sessionId,
+            note: cmd?.note ?? '',
+          })
+          if (agent) episodeTold = true
+          return r.block
+        }
         let decision
         try {
           decision = await route(text, { override, claudeModel: MODEL })
@@ -2145,8 +2209,8 @@ wss.on('connection', (socket) => {
           return
         }
         emit('routing_decision', decision)
-        if (decision.lane === LANE) toClaude(text)
-        else await cheapTurn(decision, text)
+        if (decision.lane === LANE) toClaude(text, memFor(LANE))
+        else await cheapTurn(decision, text, memFor)
       })
     }
 
@@ -2245,6 +2309,8 @@ wss.on('connection', (socket) => {
   socket.on('close', () => {
     console.log('[monday] client disconnected')
     endSession(sessionId)
+    // File what is left of the conversation in long-term memory.
+    void brain.close(sessionId).catch(() => {})
     closed = true
     deliver?.(null)
     session.close?.()
