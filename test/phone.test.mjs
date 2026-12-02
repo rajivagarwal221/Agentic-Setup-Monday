@@ -68,6 +68,23 @@ test('not set up, or a bad number, means no call at all', async () => {
   await assert.rejects(callMe({ message: 'hi' }, { env: {}, fetcher: async () => assert.fail('must not call') }), /not set up/)
 })
 
+test("on Twilio's free trial, the message goes by address instead, and the call still counts once", async () => {
+  await openState(':memory:')
+  const sent = []
+  const fetcher = async (_url, opts) => {
+    const form = new URLSearchParams(opts.body)
+    sent.push(form.has('Twiml') ? 'twiml' : 'url')
+    return form.has('Twiml')
+      ? new Response(JSON.stringify({ message: 'Invalid or disallowed parameters provided - trial accounts have limited parameter access' }), { status: 400 })
+      : new Response(JSON.stringify({ sid: 'CA2', status: 'queued' }), { status: 201 })
+  }
+  const r = await callMe({ message: 'Pitch in 30 minutes' }, { env, fetcher, now: Date.parse('2026-12-02T10:00:00') })
+  assert.deepEqual(sent, ['twiml', 'url'])
+  assert.equal(r.left, 4)
+  const { twimletUrl } = await import('../bridge/phone.mjs')
+  assert.match(twimletUrl('Pitch & go'), /^https:\/\/twimlets\.com\/message\?Message%5B0%5D=Pitch\+%26\+go&Message%5B1%5D=/)
+})
+
 test('the spoken message is escaped and said twice', () => {
   const x = twiml('Tea & <toast>', 'Polly.Brian')
   assert.equal((x.match(/Tea &amp; &lt;toast&gt;/g) ?? []).length, 2)

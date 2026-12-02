@@ -47,6 +47,21 @@ export function twiml(message, voice) {
 
 const today = (now) => new Date(now).toLocaleDateString('en-CA')
 
+/**
+ * Twilio's free-units trial refuses a call that carries its own words
+ * ("Twiml=": "trial accounts have limited parameter access"). It does accept
+ * a call whose words come from an address, so Monday then uses Twilio's own
+ * public message twimlet, which reads out the text in its address.
+ * Measured 2026-12-02. Exported for tests.
+ */
+export const TRIAL_REFUSAL = /limited parameter access|trial accounts/i
+export function twimletUrl(message) {
+  const q = new URLSearchParams()
+  q.set('Message[0]', message)
+  q.set('Message[1]', message)
+  return `https://twimlets.com/message?${q.toString()}`
+}
+
 /** Calls left today and when the next one is allowed. Exported for tests. */
 export function callBudget(cfg, now = Date.now()) {
   let log = { day: today(now), count: 0, last: 0 }
@@ -77,16 +92,20 @@ export async function callMe({ message }, { env = process.env, fetcher = fetch, 
     const mins = Math.ceil((budget.nextAt - now) / 60_000)
     throw new Error(`the last call was too recent; the next is allowed in ${mins} minute${mins === 1 ? '' : 's'}`)
   }
-  const res = await fetcher(`${API}/Accounts/${encodeURIComponent(cfg.sid)}/Calls.json`, {
-    method: 'POST',
-    headers: {
-      authorization: `Basic ${Buffer.from(`${cfg.sid}:${cfg.token}`).toString('base64')}`,
-      'content-type': 'application/x-www-form-urlencoded',
-    },
-    body: new URLSearchParams({ To: cfg.to, From: cfg.from, Twiml: twiml(text, cfg.voice) }).toString(),
-    signal: AbortSignal.timeout(20_000),
-  })
-  const body = await res.json().catch(() => ({}))
+  const place = async (form) => {
+    const r = await fetcher(`${API}/Accounts/${encodeURIComponent(cfg.sid)}/Calls.json`, {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${Buffer.from(`${cfg.sid}:${cfg.token}`).toString('base64')}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ To: cfg.to, From: cfg.from, ...form }).toString(),
+      signal: AbortSignal.timeout(20_000),
+    })
+    return { res: r, body: await r.json().catch(() => ({})) }
+  }
+  let { res, body } = await place({ Twiml: twiml(text, cfg.voice) })
+  if (!res.ok && TRIAL_REFUSAL.test(String(body.message ?? ''))) ({ res, body } = await place({ Url: twimletUrl(text) }))
   if (!res.ok) throw new Error(`Twilio refused the call: ${body.message ?? res.status}`)
   const log = { day: today(now), count: budget.log.count + 1, last: now }
   setMeta('phone_calls', JSON.stringify(log))
