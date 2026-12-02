@@ -51,6 +51,14 @@ npm start          # runs the brain and the face together
 
 Then open the URL it prints (http://localhost:5173) in **Chrome**, click **INITIALISE**, and say **“Hey Monday”**.
 
+**As an app (Windows).** Run this once to get a **Monday** icon on the Desktop and in Start, and to start Monday at login:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-app.ps1
+```
+
+Clicking the icon starts the brain and the face hidden (log: `data\logs\monday.log`) and opens Monday in its own Chrome window; clicking it again just opens the window. Stop it with `scripts\stop-monday.ps1`. Add `-NoStartup` to the install command to skip starting at login.
+
 Prefer two terminals? Run them separately instead:
 
 ```bash
