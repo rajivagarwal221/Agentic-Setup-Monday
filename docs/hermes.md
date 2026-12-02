@@ -82,6 +82,8 @@ those are rate limited does Hermes fall back to the local LFM3. Measured
 | `search_outputs(query)` | Search everything on the Outputs page (stored by the bridge in SQLite and `data/outputs/`) |
 | `recall_memory(topic)` | What Monday remembers about you that bears on a topic, with the rules you set |
 | `remember(text, kind?)` | Store one fact about you in Monday's memory; it shows on the Memory page |
+| `tell_me(kind, text)` | Messages you on Telegram: a decision only you can make, something waiting for your approval, an outcome, or a project point to discuss. Your chat only, at most 40 a day, repeats within 10 minutes dropped |
+| `recent_notices()` | What Monday last told you on Telegram, so Hermes can follow up when you reply there |
 | `handoff(app, prompt, image?)` | Opens ChatGPT (web or the desktop app, which Monday pastes into without pressing Enter), Gemini, Claude (web) or Canva with the prompt copied; **you** paste it and press Enter. Downloads and copied chat links come back to Outputs. `image: true` makes it an image job with versions |
 
 Lanes: `claude-cli` (Claude plan), `codex-cli` (ChatGPT plan), `antigravity`

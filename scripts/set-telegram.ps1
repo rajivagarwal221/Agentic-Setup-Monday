@@ -10,7 +10,9 @@
     powershell -ExecutionPolicy Bypass -File scripts\set-telegram.ps1
 
   It checks the token with Telegram, saves TELEGRAM_BOT_TOKEN and
-  TELEGRAM_ALLOWED_USERS (only your ID) to Hermes's .env, restarts the Hermes
+  TELEGRAM_ALLOWED_USERS (only your ID) to Hermes's .env and to Monday's
+  .env.local (so Monday can message you: approvals, decisions, updates, see
+  bridge/telegram.mjs), restarts the Hermes
   gateway hidden, and confirms Telegram connected. Anyone else who messages the
   bot is refused (Hermes denies everyone not on the allowlist).
 
@@ -57,8 +59,11 @@ if ($userId -notmatch '^\d{5,15}$') { throw 'A Telegram user ID is a number like
 Copy-Item $HermesEnv (Join-Path $HermesHome ("backups\env.before-telegram-" + (Get-Date -Format yyyyMMdd-HHmmss)))
 Set-EnvLine $HermesEnv 'TELEGRAM_BOT_TOKEN' $token
 Set-EnvLine $HermesEnv 'TELEGRAM_ALLOWED_USERS' $userId
+$MondayEnv = Join-Path $PSScriptRoot '..\.env.local'
+Set-EnvLine $MondayEnv 'TELEGRAM_BOT_TOKEN' $token
+Set-EnvLine $MondayEnv 'TELEGRAM_ALLOWED_USERS' $userId
 $token = $null
-Write-Host "Saved to Hermes .env (only user $userId is allowed)."
+Write-Host "Saved to Hermes .env and Monday .env.local (only user $userId is allowed). Restart Monday so it can message you."
 
 # 4. Restart the gateway hidden, the same way it starts at login. The log's
 #    current length is noted first, so only lines written after the restart count.

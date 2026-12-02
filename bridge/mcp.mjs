@@ -16,6 +16,8 @@
  *   recall_plans  plans that worked before for a similar task
  *   recall_memory what Monday knows about the user that bears on a topic
  *   remember      tell Monday something about the user worth keeping
+ *   tell_me       message the user on Telegram: decisions, approvals, updates, discussion
+ *   recent_notices  what Monday last told the user on Telegram
  *   search_outputs  search what is saved on the Outputs page
  *   handoff       open ChatGPT, Gemini, Claude or Canva with a prompt copied; the user sends it
  *
@@ -278,21 +280,46 @@ server.registerTool(
 )
 
 server.registerTool(
-  'call_me',
+  'tell_me',
   {
-    title: "Ring the user's phone",
+    title: 'Message the user on Telegram',
     description:
-      "Ring the user's own phone and speak a short message aloud. Only the user's number can be called. Use it only " +
-      'when the user asked to be called (a reminder or alarm they set) or for something urgent they would want to ' +
-      'hear about at once; never for chit-chat or anything a text message would do. At most 5 calls a day and one ' +
-      'every 10 minutes; calls cost money.',
-    inputSchema: { message: z.string().min(2).max(400).describe('What to say when they pick up, in one or two spoken sentences.') },
+      "Send the user a Telegram message from Monday. Use it, when they are not already talking to you, for: a decision " +
+      'only they can make (kind "decision"), something that needs them to act or approve (kind "approval"), the outcome ' +
+      'of work they asked for (kind "update"), or a point about their projects worth talking through (kind "discussion"). ' +
+      'Write it like a colleague: what happened, what you need from them, and the options if there are any. One message ' +
+      "per topic; never chit-chat, never secrets. Approvals still happen on Monday's screen.",
+    inputSchema: {
+      kind: z.enum(['decision', 'approval', 'update', 'discussion']),
+      text: z.string().min(2).max(1500).describe('The message, in plain sentences.'),
+    },
     annotations: { openWorldHint: true },
   },
-  async ({ message }) => {
+  async ({ kind, text }) => {
     try {
-      const r = await call('/jobs/call', { message })
-      return ok(`Calling now (${r.status}). ${r.left} call${r.left === 1 ? '' : 's'} left today.`)
+      const r = await call('/jobs/tell', { kind, text })
+      return ok(r.sent ? 'Sent to their Telegram.' : `Not sent: ${r.reason}.`)
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
+  'recent_notices',
+  {
+    title: 'What Monday last told the user on Telegram',
+    description:
+      'The last messages Monday sent the user on Telegram (plans waiting for approval, decisions, updates, discussion ' +
+      'points), newest first. Read it when the user replies on Telegram to something you did not write yourself.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  },
+  async () => {
+    try {
+      const { notices } = await call('/jobs/notices')
+      if (!notices?.length) return ok('Monday has not sent any Telegram messages yet.')
+      return ok(notices.map((n) => `${new Date(n.at).toLocaleString('en-IN')} [${n.kind}] ${n.text}`).join('\n'))
     } catch (err) {
       return fail(err)
     }

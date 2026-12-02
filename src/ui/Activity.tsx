@@ -197,14 +197,11 @@ function Events({ events, all }: { events: MondayEvent[]; all: MondayEvent[] }) 
             )
           case 'memory':
             return <MemoryLine key={k} d={e.data} />
-          case 'phone_call':
+          case 'telegram_notice':
             return (
               <div key={k} className="act-route">
-                <span className="out-chip">call</span>
-                <span className="act-route-model">
-                  rang your phone: “{String(e.data.message ?? '')}”
-                  {typeof e.data.left === 'number' ? ` · ${e.data.left} left today` : ''}
-                </span>
+                <span className="out-chip">telegram</span>
+                <span className="act-route-model">told you: “{String(e.data.text ?? '')}”</span>
               </div>
             )
           case 'output_saved':

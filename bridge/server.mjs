@@ -62,7 +62,7 @@ import { createBrain, SECRET, OPENER_MARK } from './brain.mjs'
 import { proxy as llamaProxy, hold as holdLocalModel } from './llama.mjs'
 import { hermesChat, hermesIsBrain, hermesOnLocalModel } from './hermes.mjs'
 import { groqRelay } from './groq.mjs'
-import { callMe } from './phone.mjs'
+import { notify, planNotice, recentNotices } from './telegram.mjs'
 import { desktopRequest, namedLane, benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
@@ -830,9 +830,32 @@ const jobs = createJobs({
 const handoffs = createHandoffs({ broadcast, record: (turn, type, data) => jobs.event(turn, type, data) })
 const shellRuns = () => [...plans.activeShellRuns(), ...agentShellRuns()]
 const publishShellRuns = () => broadcast({ type: 'shell_runs', shellRuns: shellRuns() })
+/**
+ * Tells you on Telegram (bridge/telegram.mjs) and logs it in Activity. Never
+ * throws: a message that cannot be sent must not stop the work it is about.
+ */
+async function tellYou(kind, text, from = 'monday') {
+  try {
+    const r = await notify({ kind, text })
+    if (r.sent) jobs.event(`tg-${Date.now().toString(36)}`, 'telegram_notice', { kind, text: String(text).slice(0, 300), from })
+    return r
+  } catch (err) {
+    console.warn('[telegram]', err.message)
+    return { sent: false, reason: err.message }
+  }
+}
+// A plan waiting for approval, paused, failed or finished is worth a message.
+const planStatus = new Map()
 const plans = createPlans({
   jobs, claudeModel: MODEL, handoffs,
-  broadcast: (message) => message.type === 'shell_runs' ? publishShellRuns() : broadcast(message),
+  broadcast: (message) => {
+    if (message.type === 'plan' && message.plan?.id) {
+      const notice = planNotice(message.plan, planStatus.get(message.plan.id))
+      planStatus.set(message.plan.id, message.plan.status)
+      if (notice) void tellYou(notice.kind, notice.text)
+    }
+    return message.type === 'shell_runs' ? publishShellRuns() : broadcast(message)
+  },
 })
 watchAgentShellRuns(publishShellRuns)
 // The brain (bridge/brain.mjs): what Monday knows about you, across conversations.
@@ -985,13 +1008,16 @@ const handleRequest = async (req, res) => {
         return json(200, { memory: block })
       }
       // … and tell it something worth keeping, as if you had said it.
-      // Hermes may ring your phone (yours only; capped, see bridge/phone.mjs).
-      if (req.method === 'POST' && req.url === '/jobs/call') {
+      // Hermes may message you on Telegram (your chat only; see bridge/telegram.mjs) …
+      if (req.method === 'POST' && req.url === '/jobs/tell') {
         const body = await readJson(req)
-        const r = await callMe({ message: body.message })
-        jobs.event(`call-${Date.now().toString(36)}`, 'phone_call', { message: String(body.message ?? '').slice(0, 200), from: 'hermes', left: r.left })
-        broadcast({ type: 'toast', text: 'Monday is calling your phone.' })
-        return json(200, r)
+        const text = String(body.text ?? '').trim()
+        if (SECRET.test(text)) return json(400, { error: 'that looks like a password, key or card number, so it was not sent' })
+        return json(200, await tellYou(String(body.kind ?? 'discussion'), text, 'hermes'))
+      }
+      // … and read back what Monday last told you there.
+      if (req.method === 'GET' && req.url === '/jobs/notices') {
+        return json(200, { notices: recentNotices() })
       }
       if (req.method === 'POST' && req.url === '/jobs/remember') {
         const body = await readJson(req)
@@ -1922,6 +1948,14 @@ wss.on('connection', (socket) => {
       }, timeoutMs)
       waiting.set(id, { resolve, timer })
       send({ type: kind, id, ...args })
+      // An action waiting on screen that nobody has answered in 20 seconds:
+      // you may be away from the laptop, so say so on Telegram.
+      if (kind === 'desktop_approval') {
+        const nudge = setTimeout(() => {
+          if (waiting.has(id)) void tellYou('approval', `Monday is waiting for you to allow "${String(args.name ?? 'an action')}" on the laptop screen. It gives up in about a minute if nobody answers.`)
+        }, 20_000)
+        nudge.unref?.()
+      }
     })
 
   /**
