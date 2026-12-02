@@ -109,8 +109,19 @@ export function namedLane(text) {
 }
 
 /** What only the agent session can do: Monday's screen, its camera, your Chrome, this laptop. */
-const NEEDS_AGENT =
-  /\b(camera|look at|watch me|see me|screenshot|screen|blade|on screen|show me|my (?:browser|chrome|tabs?|inbox|email|mail|calendar)|chrome|click|type (?:in|into)|laptop|battery|volume|brightness|open (?:the )?(?:app|window|folder|file)|play (?:some )?music|spotify|youtube|desktop|window)\b/i
+const NEEDS_AGENT = new RegExp(
+  [
+    // Eyes: the camera and the screen.
+    String.raw`\b(?:camera|look at|watch me|see me|what am i (?:holding|wearing)|holding up|in front of (?:me|the camera)|can you see|what do you see|screenshot|screen|blade|on screen|show me)\b`,
+    // Your accounts in Chrome, and anything with a time attached.
+    String.raw`\b(?:my (?:browser|chrome|tabs?)|inbox|e-?mails?|mail|calendar|meeting|remind(?:er)?s?|alarm|timer|chrome)\b`,
+    // Hands on the laptop.
+    String.raw`\b(?:click|type (?:in|into)|laptop|battery|volume|brightness|spotify|youtube|desktop|window)\b`,
+    String.raw`\bopen\b[^.?!]{0,30}\b(?:app|window|folder|file|tab|website|site|page|downloads|documents)\b`,
+    String.raw`\bplay\b[^.?!]{0,25}\b(?:music|songs?|playlist|album|podcast|video)\b`,
+  ].join('|'),
+  'i',
+)
 
 /**
  * Work Hermes's small model should not do itself. Measured 2026-12-01: asked
@@ -118,8 +129,11 @@ const NEEDS_AGENT =
  * instead of handing it to Codex (16 s for the same kind of request). A rule
  * is instant and does not depend on a 1.7B model choosing well.
  */
-const CODE =
-  /\b(code|coding|script|function|regex|one-?liner|powershell|bash|python|javascript|typescript|sql|bug|debug|stack ?trace|compile|refactor|(?:command|query) (?:to|that|for))\b/i
+const CODE_WORDS =
+  /\b(code|coding|script|function|regex|one-?liner|powershell|bash|python|javascript|typescript|sql|html|css|div|flexbox|react|vite|next\.?js|nodejs|npm|pip|git|github|json|yaml|docker|bug|debug|stack ?trace|traceback|exception|error (?:message|code)|exit code|compile|refactor|(?:command|query) (?:to|that|for))\b/i
+/** Error names (TypeError, ValueError …), case-sensitive so "terror" or "an error" do not count. */
+const ERROR_NAME = /\b[A-Z][A-Za-z]*(?:Error|Exception)\b/
+const CODE = { test: (t) => CODE_WORDS.test(t) || ERROR_NAME.test(t) }
 /** Anything current: Hermes has no web tools here, Claude can browse. */
 const CURRENT = /\b(search|google|look ?up|latest|news|weather|right now|today'?s|currently|price of|stock|score|who won)\b/i
 

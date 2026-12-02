@@ -36,6 +36,28 @@ test('code goes to Codex and anything current to Claude, without asking Hermes',
   assert.equal(ruleRoute('write a python script', new Set(['claude-cli', 'hermes']), HERMES).lane, 'hermes')
 })
 
+test('realistic requests land on the right lane', () => {
+  const cases = [
+    ['hey monday', 'hermes'], ['how was your day', 'hermes'], ['I feel stuck on my pitch', 'hermes'],
+    ['explain recursion simply', 'hermes'], ['translate good morning into hindi', 'hermes'], ['tell me a joke', 'hermes'],
+    ['draft an email to my client about the delay', 'claude-cli'], ['write a caption for my instagram post', 'hermes'],
+    ['what did we talk about last time', 'hermes'], ['remember that I like dark mode', 'hermes'], ['what time is it', 'hermes'],
+    ['make a plan to launch the app', 'hermes'], ['that was a terror of a day', 'hermes'], ['I made an error in my slides', 'hermes'],
+    ['remind me to call Riya at 5', 'claude-cli'], ['what is on my calendar tomorrow', 'claude-cli'], ['read my latest email', 'claude-cli'],
+    ['check my inbox', 'claude-cli'], ['open youtube', 'claude-cli'], ['open the downloads folder', 'claude-cli'],
+    ['play some lofi music', 'claude-cli'], ['set the volume to 30', 'claude-cli'], ['take a screenshot', 'claude-cli'],
+    ['what am I holding', 'claude-cli'], ['look at this', 'claude-cli'],
+    ['who won the match yesterday', 'claude-cli'], ['what is the weather', 'claude-cli'], ['latest news on AI', 'claude-cli'],
+    ['can you search for flights to goa', 'claude-cli'], ['what is the price of bitcoin', 'claude-cli'],
+    ['what does this error mean: TypeError undefined', 'codex-cli'], ['fix the bug in my login page', 'codex-cli'],
+    ['write a python script to rename files', 'codex-cli'], ['debug why npm install fails', 'codex-cli'],
+    ['how do I center a div', 'codex-cli'], ['give me a sql query for top customers', 'codex-cli'],
+    ['ask codex to review my code', 'codex-cli'], ['use gemini to summarise this pdf', 'antigravity'],
+  ]
+  const wrong = cases.filter(([t, want]) => ruleRoute(t, ALL, HERMES).lane !== want).map(([t, want]) => `${t} -> ${ruleRoute(t, ALL, HERMES).lane} (want ${want})`)
+  assert.deepEqual(wrong, [])
+})
+
 test("Monday's own hands stay with Claude; named models and your rules still win", () => {
   assert.equal(ruleRoute('show me the camera', ALL, HERMES).lane, 'claude-cli')
   assert.equal(ruleRoute('take a screenshot of my screen', ALL, HERMES).lane, 'claude-cli')
@@ -68,6 +90,21 @@ test('every turn of one conversation goes to the same Hermes session', async () 
   await hermesChat({ messages: [{ role: 'user', content: 'again' }], session: 'monday-s1' }, env, fetcher)
   assert.equal(a.text, 'Hi.')
   assert.deepEqual(seen, ['monday-s1', 'monday-s1'])
+})
+
+test("the local model is held for Hermes only when it is Hermes's main model", async () => {
+  const { hermesOnLocalModel } = await import('../bridge/hermes.mjs')
+  const { mkdtempSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'hermes-cfg-'))
+  const local = join(dir, 'local.yaml')
+  const groq = join(dir, 'groq.yaml')
+  writeFileSync(local, 'model:\n  base_url: "http://127.0.0.1:8787/v1"\n')
+  writeFileSync(groq, 'model:\n  base_url: "http://127.0.0.1:8787/groq/v1"\n')
+  assert.equal(hermesOnLocalModel({}, local), true)
+  assert.equal(hermesOnLocalModel({}, groq), false)
+  assert.equal(hermesOnLocalModel({}, join(dir, 'missing.yaml')), false)
 })
 
 test('markdown symbols never reach the voice', async () => {

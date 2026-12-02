@@ -56,7 +56,7 @@ import {
 } from './state.mjs'
 import { createBrain, SECRET, OPENER_MARK } from './brain.mjs'
 import { proxy as llamaProxy, hold as holdLocalModel } from './llama.mjs'
-import { hermesChat, hermesIsBrain } from './hermes.mjs'
+import { hermesChat, hermesIsBrain, hermesOnLocalModel } from './hermes.mjs'
 import { groqRelay } from './groq.mjs'
 import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
@@ -1541,8 +1541,9 @@ const RESULT_FAILURES = {
 
 wss.on('connection', (socket) => {
   console.log('[monday] client connected')
-  // With Hermes as the brain, its model stays loaded while this HUD is open.
-  const releaseLocalModel = hermesIsBrain() ? holdLocalModel() : () => {}
+  // With Hermes thinking on the local model, it stays loaded while this HUD is
+  // open; with Hermes on Groq it is only a fallback and loads when needed.
+  const releaseLocalModel = hermesIsBrain() && hermesOnLocalModel() ? holdLocalModel() : () => {}
 
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.

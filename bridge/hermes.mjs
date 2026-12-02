@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse } from 'yaml'
 
 /**
  * Hermes as Monday's brain.
@@ -25,6 +28,30 @@ export function hermesConfig(env = process.env) {
 /** True when Hermes should take the turns that do not need Claude's own tools. */
 export function hermesIsBrain(env = process.env) {
   return Boolean(hermesConfig(env)) && String(env.MONDAY_BRAIN ?? 'hermes').toLowerCase() !== 'claude'
+}
+
+let modelCache = { at: 0, local: false }
+
+/**
+ * Whether Hermes's main model is the local one Monday serves (its config's
+ * model.base_url points at the bridge's /v1). Only then is it worth keeping
+ * that model loaded while a HUD is open: with Hermes on Groq, the local model
+ * is only a last fallback, and holding it would sit on 2.4 GB for nothing.
+ * Read from Hermes's config.yaml, cached for a minute. Exported for tests.
+ */
+export function hermesOnLocalModel(env = process.env, file = join(env.LOCALAPPDATA ?? '', 'hermes', 'config.yaml')) {
+  if (Date.now() - modelCache.at < 60_000 && modelCache.file === file) return modelCache.local
+  let local = false
+  try {
+    if (existsSync(file)) {
+      const url = String(parse(readFileSync(file, 'utf8'))?.model?.base_url ?? '')
+      local = /^https?:\/\/(?:127\.0\.0\.1|localhost):\d+\/v1\/?$/.test(url)
+    }
+  } catch {
+    local = false
+  }
+  modelCache = { at: Date.now(), local, file }
+  return local
 }
 
 let upCache = { at: 0, up: false }
