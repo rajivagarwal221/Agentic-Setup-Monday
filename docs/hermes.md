@@ -143,8 +143,11 @@ is paused automatically, for an hour or ten minutes, so work stops going there.
    Or: `hermes mcp add monday --command node --args C:/Users/araji/AI/Monday/bridge/mcp.mjs`.
    Then run `/reload mcp` in Hermes. The tools appear as
    `mcp__monday__ask_lane` and so on.
-5. For your phone: create a Telegram bot with BotFather, put its token in
-   Hermes's settings (not in chat, not in this repo), and run `hermes gateway`.
+5. For your phone: create a bot with @BotFather (/newbot), get your numeric
+   user ID from @userinfobot, then run `scripts\set-telegram.ps1`. It checks
+   the token, allows only your ID, restarts the gateway and confirms Telegram
+   connected. Hermes's fallbacks (Groq direct, free OpenRouter) work even when
+   Monday is not running, so the bot still answers; Monday's tools need Monday.
 6. Tell Hermes which lane does what, for example in its memory or a skill:
    "Coding goes to codex-cli. Long documents go to antigravity. Anything that
    needs the web or careful reasoning goes to claude-cli. Quick rewrites and

@@ -69,6 +69,52 @@ test('after Groq, a free OpenRouter model; never a paid one', async () => {
   assert.equal(openRouterFree({ OPENROUTER_API_KEY: 'or', MONDAY_OPENROUTER_FREE_MODEL: 'anthropic/claude-opus-5' }), null)
 })
 
+test('reasoning in the history is stripped before Groq sees it', async () => {
+  resetKeys()
+  let sent = null
+  const body = Buffer.from(JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'yo', reasoning_content: 'hidden' }] }))
+  const res = fakeRes()
+  await groqRelay(req, res, body, { env, fetcher: async (_u, o) => ((sent = JSON.parse(o.body)), new Response('{"ok":1}', { status: 200 })) })
+  assert.equal(res.status, 200)
+  assert.deepEqual(sent.messages[1], { role: 'assistant', content: 'yo' })
+})
+
+test('a stream Groq kills over an invented tool call is retried once, unseen', async () => {
+  resetKeys()
+  let calls = 0
+  const refusal = 'data: {"error":{"message":"Tool call validation failed: attempted to call tool \'terminal\' which was not in request.tools"}}\n\n'
+  const good = 'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'
+  const res = fakeRes()
+  await groqRelay(req, res, big, { env, fetcher: async () => (calls++, new Response(calls === 1 ? refusal : good, { status: 200 })) })
+  assert.equal(calls, 2)
+  assert.equal(res.status, 200)
+  assert.match(res.out, /Hello/)
+  assert.doesNotMatch(res.out, /validation failed/)
+})
+
+test('the same refusal twice is passed on instead of looping', async () => {
+  resetKeys()
+  let calls = 0
+  const refusal = 'data: {"error":{"message":"Tool call validation failed: no such tool"}}\n\n'
+  const res = fakeRes()
+  await groqRelay(req, res, big, { env, fetcher: async () => (calls++, new Response(refusal, { status: 200 })) })
+  assert.equal(calls, 2)
+  assert.match(res.out, /validation failed/)
+})
+
+test('a request too large for Groq goes straight to the free OpenRouter model', async () => {
+  resetKeys()
+  const used = []
+  const fetcher = async (url, opts) => {
+    used.push(url.startsWith('https://openrouter.ai') ? 'openrouter' : `groq:${opts.headers.authorization}`)
+    return url.startsWith('https://openrouter.ai') ? new Response('{"ok":1}', { status: 200 }) : new Response('{"error":{"message":"Request too large"}}', { status: 413 })
+  }
+  const res = fakeRes()
+  await groqRelay(req, res, big, { env: { ...env, OPENROUTER_API_KEY: 'or' }, fetcher })
+  assert.equal(res.status, 200)
+  assert.deepEqual(used, ['groq:Bearer one', 'openrouter'], 'no point trying the other Groq key or model: same cap')
+})
+
 test('the step-down can be switched off', async () => {
   assert.deepEqual(modelOrder('openai/gpt-oss-120b', {}), ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'])
   assert.deepEqual(modelOrder('openai/gpt-oss-120b', { MONDAY_GROQ_STEP_DOWN: '' }), ['openai/gpt-oss-120b'])

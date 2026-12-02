@@ -44,6 +44,18 @@ export function modelOrder(model, env = process.env) {
 /** For tests. */
 export const resetKeys = () => resting.clear()
 
+/** Groq's refusal of a tool call the request never offered. */
+const INVENTED_TOOL = /tool call validation failed/i
+/** The first real piece of an answer: text or a tool call. */
+const ANSWER_STARTED = /"content":"[^"]|"tool_calls"/
+
+/** A history message without the reasoning fields Groq refuses. Exported for tests. */
+export function withoutReasoning(msg) {
+  if (!msg || typeof msg !== 'object') return msg
+  const { reasoning_content: _rc, reasoning: _r, reasoning_details: _rd, ...rest } = msg
+  return rest
+}
+
 const OPENROUTER = 'https://openrouter.ai/api/v1'
 // Measured 2026-12-01 on the free tier: Nemotron 3 Ultra 550B did not answer
 // within 90 s; Gemma 4 26B/31B were rate-limited upstream; this one answered
@@ -110,16 +122,21 @@ export async function groqRelay(req, res, body, { env = process.env, fetcher = f
       json = null
     }
   }
+  // Hermes sends the model's earlier hidden reasoning back with the history;
+  // Groq refuses the whole request over it (400 "property 'reasoning_content'
+  // is unsupported", seen 2026-12-02). It is not needed to answer, so it goes.
+  if (Array.isArray(json?.messages)) json = { ...json, messages: json.messages.map(withoutReasoning) }
   const models = json?.model ? modelOrder(json.model, env) : [null]
   // Every (model, key) bucket in order; a 429 rests that bucket for a minute.
   const tries = models.flatMap((m) => keyOrder(env, Date.now(), m ?? '').map(([name, key]) => ({ m, name, key, url: GROQ })))
   const free = json?.model ? openRouterFree(env) : null
   if (free) tries.push({ m: free.model, name: 'OPENROUTER_API_KEY', key: free.key, url: free.url })
   let last = null
+  let retried = false
   for (let i = 0; i < tries.length; i++) {
     const { m, name, key, url } = tries[i]
     if ((resting.get(`${m ?? ''}|${name}`) ?? 0) > Date.now() && i < tries.length - 1 && url !== GROQ) continue
-    const payload = !hasBody ? undefined : m && json ? JSON.stringify({ ...json, model: m }) : body
+    const payload = !hasBody ? undefined : json ? JSON.stringify(m ? { ...json, model: m } : json) : body
     const upstream = await fetcher(`${url}${path}`, {
       method: req.method,
       headers: { 'content-type': req.headers['content-type'] ?? 'application/json', authorization: `Bearer ${key}` },
@@ -130,10 +147,47 @@ export async function groqRelay(req, res, body, { env = process.env, fetcher = f
       last = upstream
       continue
     }
+    // 413: this one request is bigger than Groq's free per-minute cap (8,000
+    // tokens), which a long conversation reaches after a few turns. Every Groq
+    // option has the same cap, so skip them all and go to the free OpenRouter
+    // model, whose context is far larger. Seen 2026-12-02 on a HUD session.
+    if (upstream.status === 413 && url === GROQ) {
+      const next = tries.findIndex((t, j) => j > i && t.url !== GROQ)
+      if (next !== -1) {
+        last = upstream
+        i = next - 1
+        continue
+      }
+    }
     if (upstream.status === 429) resting.set(`${m ?? ''}|${name}`, Date.now() + REST_MS)
+    // Held back until the answer really starts, so a refusal Groq sends inside
+    // the stream (a tool call to a tool that is not on offer, which gpt-oss
+    // sometimes invents) can still be retried once instead of failing the turn.
+    const held = []
+    let heldText = ''
+    let started = false
+    const it = upstream.body?.[Symbol.asyncIterator]()
+    let refused = false
+    while (it && !started) {
+      const { value, done } = await it.next()
+      if (done) break
+      held.push(value)
+      heldText += Buffer.from(value).toString('utf8')
+      if (INVENTED_TOOL.test(heldText)) {
+        refused = true
+        break
+      }
+      started = ANSWER_STARTED.test(heldText) || heldText.length > 16_384
+    }
+    if ((refused || (upstream.status === 400 && INVENTED_TOOL.test(heldText))) && !retried) {
+      retried = true
+      await it?.return?.()
+      i--
+      continue
+    }
     res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' })
-    if (!upstream.body) return res.end()
-    for await (const chunk of upstream.body) res.write(chunk)
+    for (const chunk of held) res.write(chunk)
+    if (it && !refused) for (let n = await it.next(); !n.done; n = await it.next()) res.write(n.value)
     return res.end()
   }
   // Every key is rate limited: tell Hermes so it falls back.
