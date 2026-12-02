@@ -77,7 +77,7 @@ test('the agent calls tools, feeds back results and answers', async () => {
     { role: 'assistant', content: 'Done: hi.' },
   )
   const events = []
-  const r = await actionTurn({ prompt: 'say hi', tools: [echo], chat, env: {}, approve: async () => true, onTool: (p, t) => events.push([p, t.name ?? t.content]) })
+  const r = await actionTurn({ prompt: 'run the echo tool with hi', tools: [echo], chat, env: {}, approve: async () => true, onTool: (p, t) => events.push([p, t.name ?? t.content]) })
   assert.equal(r.text, 'Done: hi.')
   assert.equal(r.steps, 1)
   const toolMsg = seen[1].at(-1)
@@ -109,6 +109,19 @@ test('a request to find something does not get the tools that open things', asyn
   await actionTurn({ prompt: 'find my resume', tools: [echo, opener], chat, env: {} })
   await actionTurn({ prompt: 'find my resume and open it', tools: [echo, opener], chat, env: {} })
   assert.deepEqual(offered, [['echo'], ['echo', 'open_target']])
+})
+
+test('asked only to find, a command that changes something is refused without asking', async () => {
+  const shell = { ...echo, name: 'run_shell', inputSchema: { command: z.string() } }
+  let asked = 0
+  const { chat, seen } = scripted(
+    { role: 'assistant', content: '', tool_calls: [call('c1', 'run_shell', { command: 'start "" "C:\\x.pdf"' })] },
+    { role: 'assistant', content: 'It is at C:\\x.pdf.' },
+  )
+  const r = await actionTurn({ prompt: 'find my resume', tools: [shell], chat, env: {}, approve: async () => (asked++, true) })
+  assert.equal(r.text, 'It is at C:\\x.pdf.')
+  assert.equal(asked, 0)
+  assert.match(seen[1].at(-1).content, /^ERROR: The user asked only to find or check/)
 })
 
 test('bad arguments and unknown tools come back to the model as errors', async () => {

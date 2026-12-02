@@ -341,7 +341,12 @@ export async function actionTurn({
         else {
           const parsed = z.object(tool.inputSchema).safeParse(args)
           if (!parsed.success) result = fail(`Bad arguments: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`)
-          else if (!granted(name, parsed.data, env) && (declined || !(await approve(name, parsed.data)))) {
+          else if (!acting && !granted(name, parsed.data, env)) {
+            // Asked only to find or check, the model once tried `start <file>`
+            // through run_shell instead: nothing gets opened or changed, and
+            // you are not asked about it either.
+            result = fail('The user asked only to find or check, not to open or change anything. Answer with what you have.')
+          } else if (!granted(name, parsed.data, env) && (declined || !(await approve(name, parsed.data)))) {
             // A no stands for the rest of the turn: the model answers with what
             // it has instead of asking again in another form.
             declined = true
