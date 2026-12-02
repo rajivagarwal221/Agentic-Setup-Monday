@@ -1102,6 +1102,8 @@ const handleRequest = async (req, res) => {
         return json(200, { memory: row })
       }
       if (req.method === 'DELETE' && path === '/brain') {
+        // First void what is waiting or running, so it cannot refile the wipe.
+        brain.forgetAll()
         const n = clearMemories()
         broadcast({ type: 'brain_changed' })
         return json(200, { deleted: n })
@@ -1814,7 +1816,6 @@ wss.on('connection', (socket) => {
     return { text: r.text, key, usage: null, streamed: true }
   }
 
-  /** One turn on a non-agent lane (local, free, or a CLI). Falls back to Claude if it fails. */
   /**
    * One request on the action agent (bridge/action-agent.mjs). Returns true
    * when the turn is finished here (done, declined or stopped), false when
@@ -1882,7 +1883,12 @@ wss.on('connection', (socket) => {
     }
   }
 
-  const cheapTurn = async (decision, text, memFor = () => '') => {
+  /**
+   * One turn on a non-agent lane (Hermes, local, free, or a CLI). Falls back
+   * to Claude if it fails, except with desktop actions on. `asked` is what the
+   * digest reads as the person's words; `onFail` replaces the usual fallback.
+   */
+  const cheapTurn = async (decision, text, memFor = () => '', { asked = text, onFail = null } = {}) => {
     const ctrl = new AbortController()
     cheapAbort = ctrl
     const started = Date.now()
@@ -1898,13 +1904,19 @@ wss.on('connection', (socket) => {
       if (!r.streamed) sendTurn({ type: 'text', delta: r.text })
       sendTurn({ type: 'done', text: r.text, costUsd: 0 })
       emit('usage', { in: r.usage?.in ?? null, out: r.usage?.out ?? null, cacheRead: r.usage?.cacheRead ?? null, ms: Date.now() - started, costUsd: null })
-      remember(text, r.text, decision.lane)
-      unseen.push({ q: text, a: r.text })
+      remember(asked, r.text, decision.lane)
+      unseen.push({ q: asked, a: r.text })
       if (unseen.length > 4) unseen.shift()
     } catch (err) {
       if (ctrl.signal.aborted) {
         emit('cancelled', {})
         emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+        return
+      }
+      if (onFail) {
+        console.warn(`[monday] ${decision.lane} failed (${String(err?.message ?? err).slice(0, 120)}); used Claude`)
+        emit('routing_decision', { lane: LANE, model: MODEL, reason: `${decision.lane} failed; used Claude`, by: 'fallback', ms: Date.now() - started })
+        onFail()
         return
       }
       if (DESKTOP) {
@@ -2523,18 +2535,31 @@ wss.on('connection', (socket) => {
      */
     if (msg.type === 'opener' && typeof msg.id === 'string') {
       const id = msg.id
-      void settling.then(() => {
+      const picked = typeof msg.lane === 'string' && msg.lane !== 'auto' ? msg.lane : null
+      void settling.then(async () => {
         const plan = turnsSeen === 0 ? brain.opener(sessionId) : null
         if (!plan) return send({ type: 'done', ask: id, text: '', costUsd: 0 })
         answering = id
         turnsSeen++
         emit('user_message', { text: 'Monday opens the conversation', from: 'monday' })
-        emit('routing_decision', { lane: LANE, model: MODEL, reason: 'something open or coming up', by: 'brain', ms: 0 })
-        const memory = brain.recall(plan.due.join(' '), { given, first: false, session: sessionId }).block
-        episodeTold = true
-        // What the digest later reads as the "question": not the person's words.
-        toClaude(plan.instruction, memory)
-        claudeQuestion = OPENER_MARK
+        const viaClaude = () => {
+          const memory = brain.recall(plan.due.join(' '), { given, first: false, session: sessionId }).block
+          episodeTold = true
+          toClaude(plan.instruction, memory)
+          // What the digest later reads as the "question": not the person's words.
+          claudeQuestion = OPENER_MARK
+        }
+        // The greeting goes where your conversation goes: the lane you picked,
+        // or Hermes when it is the brain. Claude only when that is the choice,
+        // or when the chosen lane fails.
+        const list = await laneList({ claudeModel: MODEL }).catch(() => [])
+        const up = (lane) => list.find((l) => l.id === lane && l.available)
+        const lane = picked && up(picked) ? picked : !picked && hermesIsBrain() && up('hermes') ? 'hermes' : LANE
+        if (answering !== id) return
+        emit('routing_decision', { lane, model: up(lane)?.model ?? MODEL, reason: 'something open or coming up', by: picked ? 'your choice' : 'brain', ms: 0 })
+        if (lane === LANE) return viaClaude()
+        const memFor = () => brain.recall(plan.due.join(' '), { first: false, session: sessionId }).block
+        await cheapTurn({ lane, model: up(lane)?.model ?? null }, plan.instruction, memFor, { asked: OPENER_MARK, onFail: viaClaude })
       })
       return
     }

@@ -29,6 +29,34 @@ import {
 /** At or above this task similarity, a remembered plan is reused as the draft. */
 export const REUSE_AT = 0.8
 
+/**
+ * The results still true after the steps were edited. `before` maps each step
+ * id to its JSON before the edit. A finished step keeps its result only if it
+ * is unchanged and reads no output of a step that changed (directly or down a
+ * chain of <stepN.output> references); everything else runs again. Results
+ * that never finished are always dropped. Exported for tests.
+ */
+export function keptResults(steps, results, before) {
+  const stale = new Set()
+  for (const s of steps) if (before.get(s.id) !== JSON.stringify(s)) stale.add(String(s.id))
+  const reads = (s) => [...JSON.stringify(s.inputs ?? {}).matchAll(/<step(\d+)\.output>/g)].map((m) => m[1])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const s of steps) {
+      if (!stale.has(String(s.id)) && reads(s).some((id) => stale.has(id))) {
+        stale.add(String(s.id))
+        grew = true
+      }
+    }
+  }
+  const kept = {}
+  for (const s of steps) {
+    const r = results?.[s.id]
+    if (r?.state === 'done' && !stale.has(String(s.id))) kept[s.id] = r
+  }
+  return kept
+}
+
 export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   const plans = new Map()
   const controllers = new Map()
@@ -201,13 +229,10 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   function update(id, steps) {
     const p = get(id)
     if (!['draft', 'paused', 'waiting', 'failed'].includes(p.status)) throw new Error(`cannot edit a plan that is ${p.status}`)
+    const before = new Map(p.steps.map((s) => [s.id, JSON.stringify(s)]))
     p.steps = Array.isArray(steps) ? steps : p.steps
     p.validation = validate(p.steps)
-    // Results of steps that were edited no longer describe them.
-    for (const s of p.steps) {
-      const r = p.results[s.id]
-      if (r && r.state !== 'done') delete p.results[s.id]
-    }
+    p.results = keptResults(p.steps, p.results, before)
     if (p.status === 'failed' && !p.error?.startsWith('planning')) p.status = 'paused'
     changed(p)
     return view(p)

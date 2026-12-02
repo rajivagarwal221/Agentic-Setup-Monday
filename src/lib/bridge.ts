@@ -587,7 +587,8 @@ export async function ask(
         JSON.stringify(
           opts.opener
             ? // Monday speaking first: the bridge answers with nothing when there is nothing worth raising.
-              { type: 'opener', id }
+              // It goes to the lane picked in the composer, like any question.
+              { type: 'opener', id, lane: useLanes.getState().choice }
             : { type: 'ask', text: prompt, id, lane: useLanes.getState().choice },
         ),
       )

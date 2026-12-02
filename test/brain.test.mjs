@@ -368,3 +368,78 @@ test('the digest prompt lists what is known by id and asks for rules from correc
   assert.match(p, /becomes kind "rule"/)
   assert.match(p, /User: no, shorter/)
 })
+
+test('a digest never deletes or rewrites rules and what you set; an update to yours is filed beside it', async () => {
+  await fresh()
+  const rule = putMemory({ kind: 'rule', text: 'Never suggest paid tools', importance: 5 })
+  const mine = putMemory({ kind: 'fact', text: 'Lives in Pune', importance: 4, source: 'you' })
+  const learned = putMemory({ kind: 'rule', text: 'Keep answers short', importance: 4 })
+  const r = applyDigest(
+    {
+      summary: 'Talked about moving.',
+      topics: [],
+      memories: [
+        { kind: 'fact', text: 'Lives in Mumbai now', keywords: 'city, moved', importance: 4, replaces: mine.id },
+        { kind: 'fact', text: 'Keep answers under three sentences', keywords: 'length', importance: 4, replaces: learned.id },
+      ],
+      outdated: [rule.id, mine.id],
+    },
+    { session: 'p1', started: Date.now(), turns: 2, known: [rule, mine, learned] },
+  )
+  assert.equal(getMemory(rule.id).text, 'Never suggest paid tools')
+  assert.equal(getMemory(mine.id).text, 'Lives in Pune', 'your own words are kept')
+  assert.ok(r.added.some((m) => m.text === 'Lives in Mumbai now'), 'the update is filed as a new memory')
+  assert.equal(getMemory(learned.id).text, 'Keep answers under three sentences')
+  assert.equal(getMemory(learned.id).kind, 'rule', 'an updated rule stays a rule')
+  assert.equal(r.removed.length, 0)
+})
+
+test('a summary drops sentences that look secret, and topic names are kept whole', async () => {
+  await fresh()
+  const r = applyDigest(
+    {
+      summary: 'Set up the Groq key. The key is gsk_abcdefghijklmnop1234. Next step is testing the HUD.',
+      topics: ['Groq setup', 'HUD testing', 'gsk_abcdefghijklmnop1234'],
+      memories: [],
+      outdated: [],
+    },
+    { session: 'p2', started: Date.now(), turns: 1, known: [] },
+  )
+  assert.equal(r.episode.summary, 'Set up the Groq key. Next step is testing the HUD.')
+  assert.equal(String(r.episode.topics), 'Groq setup, HUD testing')
+})
+
+test('every rule reaches each turn, and an edited memory reaches the agent again', async () => {
+  await fresh()
+  for (let i = 0; i < 14; i++) putMemory({ kind: 'rule', text: `House rule number ${i} for answers`, importance: 4 })
+  const brain = createBrain({ timers: false, lanesFn: noLanes })
+  const given = new Set()
+  const first = brain.recall('hello', { given })
+  assert.equal((first.block.match(/Rule they set/g) ?? []).length, 14)
+  assert.equal(brain.recall('hello', { given }).block, '')
+  const r0 = listMemories().find((m) => m.text === 'House rule number 0 for answers')
+  await new Promise((r) => setTimeout(r, 5))
+  patchMemory(r0.id, { text: 'House rule number 0, now edited' })
+  const again = brain.recall('hello', { given })
+  assert.match(again.block, /House rule number 0, now edited/)
+  assert.equal((again.block.match(/Rule they set/g) ?? []).length, 1)
+})
+
+test('forgetting everything drops what was waiting and voids a digest already running', async () => {
+  await fresh()
+  let release
+  const gate = new Promise((r) => (release = r))
+  const structured = async () => {
+    await gate
+    return { summary: 'Talked about the dog.', topics: [], memories: [{ kind: 'fact', text: 'Has a dog named Bruno', keywords: 'pet', importance: 3, replaces: 0 }], outdated: [] }
+  }
+  const brain = createBrain({ structured, timers: false, lanesFn: noLanes })
+  brain.observe('f1', 'My dog Bruno is three', 'Nice.')
+  const running = brain.close('f1')
+  brain.observe('f2', 'My cat is called Tom', 'Cute.')
+  brain.forgetAll()
+  release()
+  assert.equal(await running, null)
+  assert.equal(listMemories().length, 0)
+  assert.equal(await brain.close('f2'), null, 'the waiting conversation was dropped')
+})

@@ -57,6 +57,15 @@ const MAX_BUFFER = 30
 export const SECRET =
   /\b(sk-[\w-]{10,}|gsk_[\w-]{10,}|AIza[\w-]{10,}|ghp_\w{10,}|hf_\w{10,}|xox[bp]-[\w-]{10,})|\b(?:\d[ -]?){13,19}\b|\b(password|passcode|pin|otp)\b\s*(is|was|:)/i
 
+/** `text` without the sentences that look secret. Exported for tests. */
+export function withoutSecrets(text) {
+  return String(text ?? '')
+    .split(/(?<=[.!?])\s+/)
+    .filter((s) => !SECRET.test(s))
+    .join(' ')
+    .trim()
+}
+
 const clip = (s, n) => {
   const t = String(s ?? '')
   return t.length > n ? `${t.slice(0, n)}…` : t
@@ -366,9 +375,13 @@ export function applyDigest(out, { session, started, turns, known, heard = null 
     const importance = Math.min(5, Math.max(1, Math.round(Number(raw?.importance) || 3)))
     const keywords = tidy(raw?.keywords).slice(0, 160)
     const replaces = Number(raw?.replaces)
-    if (replaces && knownIds.has(replaces) && getMemory(replaces)) {
-      const cur = getMemory(replaces)
-      result.updated.push(patchMemory(replaces, { kind, text, keywords, importance: Math.max(importance, cur.importance) }))
+    const cur = replaces && knownIds.has(replaces) ? getMemory(replaces) : null
+    // What you set yourself is never rewritten by a model: an update to it is
+    // filed as a new memory beside it. A rule stays a rule when updated.
+    if (cur && cur.source !== 'you') {
+      result.updated.push(
+        patchMemory(replaces, { kind: cur.kind === 'rule' ? 'rule' : kind, text, keywords, importance: Math.max(importance, cur.importance) }),
+      )
       continue
     }
     // A model that ignores "do not repeat these" still must not double a memory.
@@ -384,11 +397,20 @@ export function applyDigest(out, { session, started, turns, known, heard = null 
   }
   for (const id of Array.isArray(out?.outdated) ? out.outdated : []) {
     const m = knownIds.has(Number(id)) ? getMemory(Number(id)) : null
-    if (m && !result.updated.some((u) => u?.id === m.id) && deleteMemory(m.id)) result.removed.push(m)
+    // Rules and what you set are never deleted by a digest, as in reflection.
+    if (!m || m.kind === 'rule' || m.source === 'you') continue
+    if (!result.updated.some((u) => u?.id === m.id) && deleteMemory(m.id)) result.removed.push(m)
   }
-  const summary = tidy(out?.summary, 900)
+  // A summary is read back into every later conversation, so a sentence that
+  // looks like a password, key or card number is left out of it.
+  const summary = withoutSecrets(tidy(out?.summary, 900))
   if (summary) {
-    const topics = (Array.isArray(out?.topics) ? out.topics : []).map(tidy).filter(Boolean).slice(0, 6)
+    // Not .map(tidy): map passes the index as tidy's length limit, which cut
+    // the first topic to nothing and the second to one letter.
+    const topics = (Array.isArray(out?.topics) ? out.topics : [])
+      .map((t) => tidy(t, 60))
+      .filter((t) => t && !SECRET.test(t))
+      .slice(0, 6)
     result.episode = putEpisode({ session, summary, topics, turns, started })
   }
   result.updated = result.updated.filter(Boolean)
@@ -537,6 +559,8 @@ export function createBrain({
   const buffers = new Map()
   let reflecting = false
   let lastActivity = 0
+  /** Bumped by forgetAll: work started before a wipe must not write after it. */
+  let generation = 0
 
   const changed = () => broadcast({ type: 'brain_changed' })
   const note = (type, data) => record(`brain-${Date.now().toString(36)}`, type, data)
@@ -615,8 +639,12 @@ export function createBrain({
     } catch {
       return { block: '', ids: [] }
     }
-    const fresh = (m) => !given || !given.has(m.id)
-    const rules = all.filter((m) => m.kind === 'rule').slice(0, 10)
+    // Keyed by id and last edit, so a memory edited on the Memory page (or a
+    // new one that reuses a cleared id) reaches the agent's session again.
+    const seenKey = (m) => `${m.id}@${m.updated ?? m.created ?? 0}`
+    const fresh = (m) => !given || !given.has(seenKey(m))
+    // Every rule, every turn: a rule left out is a rule broken.
+    const rules = all.filter((m) => m.kind === 'rule')
     const core = all.filter((m) => m.kind !== 'rule' && m.importance >= 5).slice(0, 6)
     const rest = all.filter((m) => m.kind !== 'rule' && m.importance < 5)
     const chosen = [...rules, ...core, ...related(text, rest, 6)].filter(fresh)
@@ -625,7 +653,7 @@ export function createBrain({
     if (!chosen.length && !last && !said) return { block: '', ids: [] }
     const ids = chosen.map((m) => m.id)
     markRecalled(ids)
-    for (const id of ids) given?.add(id)
+    for (const m of chosen) given?.add(seenKey(m))
     const lines = chosen.map((m) => `- ${m.kind === 'rule' ? 'Rule they set: ' : ''}${m.text}`)
     const block = [
       '[Memory, from earlier conversations with this person. Use it the way a friend would: only when it helps, without listing it or announcing that you remember.]',
@@ -687,12 +715,15 @@ export function createBrain({
       b.busy = false
       return null
     }
+    const gen = generation
     try {
       const transcript = turns
         .map((t) => (t.q === OPENER_MARK ? `Monday (speaking first): ${clip(t.a, 1500)}` : `User: ${clip(t.q, 1500)}\nMonday: ${clip(t.a, 1500)}`))
         .join('\n\n')
       const known = related(heard, listMemories(1000), 30)
       const { out, lane } = await think(digestPrompt(transcript, known, getEpisode(session)), DIGEST_SCHEMA)
+      // Everything was forgotten while the model was reading: file nothing.
+      if (gen !== generation) return null
       const r = applyDigest(out, { session, started: b.started, turns: b.total, known, heard })
       note('memory', {
         action: 'learned',
@@ -706,6 +737,7 @@ export function createBrain({
       return r
     } catch (err) {
       console.warn('[monday] brain could not digest the conversation:', err?.message ?? err)
+      if (gen !== generation) return null
       // Try again with the next digest, without growing forever.
       const room = MAX_BUFFER - b.turns.length
       if (room > 0) b.turns.unshift(...turns.slice(-room))
@@ -745,8 +777,10 @@ export function createBrain({
       return { merged: 0, dropped: 0, reweighed: 0, patterns: [], faded }
     }
     reflecting = true
+    const gen = generation
     try {
       const { out, lane } = await think(reflectPrompt(memories, listEpisodes(10)), REFLECT_SCHEMA)
+      if (gen !== generation) return null
       const r = { ...applyReflection(out), faded }
       setMeta('last_reflection', now)
       note('memory', { action: 'reflected', lane, merged: r.merged, dropped: r.dropped + faded, reweighed: r.reweighed, patterns: r.patterns.map((m) => m.text) })
@@ -760,6 +794,17 @@ export function createBrain({
   if (timers) {
     const t = setInterval(() => void reflect().catch((err) => console.warn('[monday] brain reflection failed:', err?.message ?? err)), REFLECT_CHECK_MS)
     t.unref?.()
+  }
+
+  /**
+   * Forget everything: the stored memories are cleared by the caller; this
+   * drops what was waiting to be filed and voids any digest or reflection
+   * already running, so nothing said before the wipe comes back after it.
+   */
+  function forgetAll() {
+    generation++
+    for (const b of buffers.values()) clearTimeout(b.timer)
+    buffers.clear()
   }
 
   const lastReflection = () => Number(getMeta('last_reflection') ?? 0) || null
@@ -776,5 +821,5 @@ export function createBrain({
     return plan
   }
 
-  return { recall, command, observe, digest, close, reflect, think, lastReflection, opener }
+  return { recall, command, observe, digest, close, reflect, think, lastReflection, opener, forgetAll }
 }

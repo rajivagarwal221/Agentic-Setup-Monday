@@ -89,7 +89,6 @@ async function tx<T>(
 }
 
 const REMOTE = BACKEND === 'bridge'
-const MIGRATED_KEY = 'monday.outputs.migrated'
 
 /** Files come back as a path on the bridge; the page needs the full URL. */
 const absolute = (o: Output): Output =>
@@ -105,28 +104,30 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body
 }
 
-/** Copies outputs kept only in this browser to the bridge, once. */
+/**
+ * Copies outputs kept only in this browser to the bridge, on every load: the
+ * old ones from before the bridge kept outputs, and any saved here while the
+ * bridge was unreachable. A copy leaves this browser once the bridge has it,
+ * so nothing is sent twice; ids make a repeated send harmless anyway.
+ */
 async function migrate(known: Set<string>): Promise<Output[]> {
-  try {
-    if (localStorage.getItem(MIGRATED_KEY) === '1') return []
-  } catch {
-    /* storage blocked: try the copy anyway; ids make it idempotent */
-  }
-  const local = ((await tx<Output[]>('readonly', (s) => s.getAll()).catch(() => [])) ?? []).filter((o) => !known.has(o.id))
+  const local = (await tx<Output[]>('readonly', (s) => s.getAll()).catch(() => [])) ?? []
   const moved: Output[] = []
-  for (const o of local) {
+  const done: string[] = local.filter((o) => known.has(o.id)).map((o) => o.id)
+  for (const o of local.filter((x) => !known.has(x.id))) {
     try {
       const { item } = await api<{ item: Output }>('/outputs/import', { method: 'POST', body: JSON.stringify(o) })
       moved.push(absolute(item))
+      done.push(o.id)
     } catch (err) {
       console.warn('[outputs] could not move an output to the bridge; it stays in this browser:', err)
-      return moved
+      break
     }
   }
-  try {
-    localStorage.setItem(MIGRATED_KEY, '1')
-  } catch {
-    /* nothing to do */
+  if (done.length) {
+    await tx('readwrite', (s) => {
+      for (const id of done) s.delete(id)
+    }).catch((err) => console.warn('[outputs] could not tidy this browser’s copies:', err))
   }
   return moved
 }
