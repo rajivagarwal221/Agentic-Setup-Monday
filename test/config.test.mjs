@@ -31,7 +31,7 @@ test('the shell and .env.local win over the file', () => {
     const target = { MONDAY_LOCAL_MODEL: 'from-env' }
     assert.equal(applyConfig(file, target), 1)
     assert.equal(target.MONDAY_LOCAL_MODEL, 'from-env')
-    assert.equal(target.JARVIS_EFFORT, 'low')
+    assert.equal(target.MONDAY_EFFORT, 'low')
   })
 })
 

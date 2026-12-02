@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
  * The terminal column on the left — a scrolling stream of shell commands
  * that look like a real session: a prompt line with a command, followed by
  * a few lines of output, then another prompt. Entries are picked from a
- * vocabulary of plausible JARVIS-flavoured commands and set-dressed with
+ * vocabulary of plausible MONDAY-flavoured commands and set-dressed with
  * fake output so the column reads as a live operator at work.
  *
  * None of these commands actually run. The log is visual flavour, the same
@@ -17,7 +17,7 @@ type Entry = {
   ok?: boolean
 }
 
-/** Vocabulary of plausible commands JARVIS might run while on standby. */
+/** Vocabulary of plausible commands MONDAY might run while on standby. */
 const RECIPES: Entry[] = [
   {
     cmd: 'monday scan --uplink',

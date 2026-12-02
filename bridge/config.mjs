@@ -13,8 +13,8 @@ import { parse } from 'yaml'
 
 /** YAML path -> environment variable (and how to turn the value into text). */
 const MAP = [
-  ['lanes.claude.model', 'JARVIS_MODEL'],
-  ['lanes.claude.effort', 'JARVIS_EFFORT'],
+  ['lanes.claude.model', 'MONDAY_MODEL'],
+  ['lanes.claude.effort', 'MONDAY_EFFORT'],
   ['lanes.local.model', 'MONDAY_LOCAL_MODEL'],
   ['lanes.local.ollama_url', 'MONDAY_OLLAMA_URL'],
   ['lanes.local.backend', 'MONDAY_LOCAL_BACKEND'],

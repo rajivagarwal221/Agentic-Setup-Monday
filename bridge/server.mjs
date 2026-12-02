@@ -1,6 +1,6 @@
 import { conversation } from './conversation.mjs'
 /**
- * JARVIS local bridge.
+ * MONDAY local bridge.
  *
  * Runs the Claude Agent SDK — Claude Code as a library — and exposes one turn
  * of conversation over a WebSocket. The browser stays the face and the voice;
@@ -103,7 +103,7 @@ import {
   fileRoots,
 } from './policy.mjs'
 
-const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
+const PORT = Number(process.env.MONDAY_BRIDGE_PORT ?? 8787)
 
 /**
  * Which interface to listen on. Loopback, unless you say otherwise.
@@ -121,7 +121,7 @@ const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
  */
 // Blank counts as unset: listen(PORT, '') binds every interface, which is the
 // one outcome this default exists to prevent.
-const HOST = process.env.JARVIS_BRIDGE_HOST?.trim() || '127.0.0.1'
+const HOST = process.env.MONDAY_BRIDGE_HOST?.trim() || '127.0.0.1'
 
 /**
  * A crash here takes the whole assistant down mid-sentence, and most of what
@@ -146,15 +146,15 @@ process.on('unhandledRejection', (err) => {
  *
  * A missing Origin means a non-browser client — curl, a script, a native app.
  * That is also exactly what local malware looks like, so it is refused on the
- * socket unless JARVIS_ALLOW_NO_ORIGIN=1 says otherwise.
+ * socket unless MONDAY_ALLOW_NO_ORIGIN=1 says otherwise.
  */
 const EXTRA_ORIGINS = new Set(
-  (process.env.JARVIS_ALLOWED_ORIGINS ?? '')
+  (process.env.MONDAY_ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((s) => s.trim().replace(/\/+$/, ''))
     .filter(Boolean),
 )
-const ALLOW_NO_ORIGIN = process.env.JARVIS_ALLOW_NO_ORIGIN === '1'
+const ALLOW_NO_ORIGIN = process.env.MONDAY_ALLOW_NO_ORIGIN === '1'
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
@@ -162,7 +162,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
  * Vite takes the next free port when 5173 is busy and `vite preview` starts at
  * 4173, so the dev ranges are allowed rather than two exact numbers. Anything
  * else — including localhost on a port some other app is serving — has to be
- * named in JARVIS_ALLOWED_ORIGINS.
+ * named in MONDAY_ALLOWED_ORIGINS.
  */
 const isDevPort = (port) =>
   (port >= 5173 && port <= 5199) || (port >= 4173 && port <= 4199)
@@ -192,11 +192,11 @@ function originAllowed(origin) {
  * is talking to. So anything addressed to a name other than loopback is
  * refused before it is routed.
  *
- * JARVIS_ALLOWED_HOSTS names extra hostnames, for anyone who deliberately
+ * MONDAY_ALLOWED_HOSTS names extra hostnames, for anyone who deliberately
  * serves the bridge under another name.
  */
 const EXTRA_HOSTS = new Set(
-  (process.env.JARVIS_ALLOWED_HOSTS ?? '')
+  (process.env.MONDAY_ALLOWED_HOSTS ?? '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean),
@@ -218,34 +218,34 @@ function hostAllowed(host) {
  * click and the model can't pause for one. So the bridge decides.
  *
  * Read-only and generative tools run freely. Anything that writes to disk,
- * runs a shell, or changes the world waits for JARVIS_ALLOW_WRITES=1 (or the
+ * runs a shell, or changes the world waits for MONDAY_ALLOW_WRITES=1 (or the
  * --writes flag, which `npm run bridge:writes` passes — a flag works in every
  * shell, where an inline env assignment does not run on Windows). Start
  * without it, and turn it on once you trust what you're demoing.
  */
 const ALLOW_WRITES =
-  process.env.JARVIS_ALLOW_WRITES === '1' || process.argv.includes('--writes')
+  process.env.MONDAY_ALLOW_WRITES === '1' || process.argv.includes('--writes')
 
 /**
  * Built-in capabilities to leave out entirely: `browser` (the user's own
  * Chrome), `camera`, `interface` (the ui_* tools). A capability left out is
  * not merely denied — its tools never reach the model, which also saves their
  * schemas on every turn (about 3,100, 1,400 and 4,800 input tokens
- * respectively). The display itself is always on; it is how JARVIS shows
+ * respectively). The display itself is always on; it is how MONDAY shows
  * anything.
  */
 const DISABLED = new Set(
-  (process.env.JARVIS_DISABLE ?? '')
+  (process.env.MONDAY_DISABLE ?? '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean),
 )
 
 /**
- * The orchestrator model. Override with JARVIS_MODEL to trade quality for pace
+ * The orchestrator model. Override with MONDAY_MODEL to trade quality for pace
  * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
  */
-const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5'
+const MODEL = process.env.MONDAY_MODEL ?? 'claude-opus-5'
 
 /**
  * How hard the model thinks before answering.
@@ -262,7 +262,7 @@ const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5'
  * matters more than pace; drop back to 'low' when filming and every second of
  * dead air shows.
  */
-const EFFORT = process.env.JARVIS_EFFORT ?? 'high'
+const EFFORT = process.env.MONDAY_EFFORT ?? 'high'
 
 /**
  * Every MCP server Claude Code has configured, read out of its own config.
@@ -298,11 +298,11 @@ function configuredServers() {
 }
 
 /**
- * Which of those JARVIS actually gets.
+ * Which of those MONDAY actually gets.
  *
  * Every server in your Claude Code config is a server a voice agent that reads
  * the open web can be talked into calling, so "all of them" is a poor default
- * for anyone whose config has grown. JARVIS_MCP_SERVERS names the ones to hand
+ * for anyone whose config has grown. MONDAY_MCP_SERVERS names the ones to hand
  * over, comma separated; unset keeps the old behaviour of passing everything
  * configured, and an empty value passes none.
  */
@@ -317,7 +317,7 @@ function allowedServers(all, list) {
   return Object.fromEntries(Object.entries(all).filter(([name]) => wanted.has(name)))
 }
 
-const MCP_SERVERS = allowedServers(configuredServers(), process.env.JARVIS_MCP_SERVERS)
+const MCP_SERVERS = allowedServers(configuredServers(), process.env.MONDAY_MCP_SERVERS)
 
 /**
  * Account connectors — the mail, drive, calendar and other integrations
@@ -327,12 +327,12 @@ const MCP_SERVERS = allowedServers(configuredServers(), process.env.JARVIS_MCP_S
  * after the first question. Measured on SDK 0.3.220: mail, drive, calendar
  * and other account connectors all arrived that way, with their read tools
  * running in read-only mode and their send, share and delete tools one
- * JARVIS_ALLOW_WRITES away.
+ * MONDAY_ALLOW_WRITES away.
  *
  * strictMcpConfig limits the session to the servers passed below. Set
- * JARVIS_ACCOUNT_CONNECTORS=1 to let the account's connectors in as well.
+ * MONDAY_ACCOUNT_CONNECTORS=1 to let the account's connectors in as well.
  */
-const ACCOUNT_CONNECTORS = process.env.JARVIS_ACCOUNT_CONNECTORS === '1'
+const ACCOUNT_CONNECTORS = process.env.MONDAY_ACCOUNT_CONNECTORS === '1'
 
 /**
  * The tool policy lives in policy.mjs so it can be tested on its own. Bound to
@@ -342,22 +342,22 @@ const decideTool = (name) => decidePolicy(name, ALLOW_WRITES)
 
 /**
  * The agent's working directory, and the only folder its file tools may use
- * besides the temp directory and JARVIS_FILE_ROOTS.
+ * besides the temp directory and MONDAY_BRIDGE_FILE_ROOTS.
  *
  * This used to be the home directory, which made every file under it — SSH
  * keys, the Claude login, other projects' .env files — fair game for a Read,
  * and the CLI approves reads inside its working directory without asking
- * anyone. A dedicated folder keeps "what can a web page talk JARVIS into
- * reading" down to what JARVIS itself put there.
+ * anyone. A dedicated folder keeps "what can a web page talk MONDAY into
+ * reading" down to what MONDAY itself put there.
  */
 const WORKSPACE = resolvePath(
-  process.env.JARVIS_WORKSPACE ?? join(homedir(), '.jarvis', 'workspace'),
+  process.env.MONDAY_WORKSPACE ?? join(homedir(), '.monday', 'workspace'),
 )
 mkdirSync(WORKSPACE, { recursive: true })
 
 const TOOL_ROOTS = fileRoots({
   workspace: WORKSPACE,
-  extra: (process.env.JARVIS_FILE_ROOTS ?? '')
+  extra: (process.env.MONDAY_BRIDGE_FILE_ROOTS ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
@@ -392,7 +392,7 @@ const enforcePolicy = async (input) => {
 
 /**
  * The persona, in sections, so a capability that is switched off
- * (JARVIS_DISABLE) takes its instructions with it. Telling the model to reach
+ * (MONDAY_DISABLE) takes its instructions with it. Telling the model to reach
  * for chrome_* tools first when there are none costs a failed turn, and every
  * section is input tokens on every turn.
  */
@@ -570,7 +570,7 @@ function elevenKey() {
   }
 }
 
-const VOICE_ID = process.env.JARVIS_VOICE_ID ?? 'JBFqnCBsd6RMkjVDRZzb'
+const VOICE_ID = process.env.MONDAY_VOICE_ID ?? 'JBFqnCBsd6RMkjVDRZzb'
 
 /**
  * Where /file is permitted to read from, and how big a read may get.
@@ -600,7 +600,7 @@ const FILE_ROOTS = [
   // still write it to /tmp. Dropping one of them loses real panels.
   tmpdir(),
   '/tmp',
-  ...(process.env.JARVIS_FILE_ROOTS ?? '')
+  ...(process.env.MONDAY_BRIDGE_FILE_ROOTS ?? '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
@@ -624,7 +624,7 @@ const withinRoots = (real) =>
 /**
  * Remote media, fetched by the bridge instead of by the page.
  *
- * JARVIS used to refuse to show anything he found on the web, and the refusal
+ * MONDAY used to refuse to show anything he found on the web, and the refusal
  * was not squeamishness — a bare <img src="https://some-cdn/..."> in a panel
  * genuinely did not work. Three reasons, and all three are fixed by moving the
  * fetch to this side of the wire:
@@ -799,7 +799,7 @@ const broadcast = (msg) => {
 
 // Jobs from Hermes over MCP (bridge/jobs.mjs, bridge/mcp.mjs). Read-only on
 // every lane: the Claude lane gets the read-only built-ins whatever
-// JARVIS_ALLOW_WRITES says for the voice session.
+// MONDAY_ALLOW_WRITES says for the voice session.
 const JOB_TOKEN = bridgeToken()
 const jobs = createJobs({
   query,
@@ -1464,7 +1464,7 @@ const wss = new WebSocketServer({
     if (!originAllowed(origin)) {
       console.warn(
         `[monday] rejected websocket from origin ${origin ?? '(none)'}` +
-          ' — set JARVIS_ALLOWED_ORIGINS to permit it',
+          ' — set MONDAY_ALLOWED_ORIGINS to permit it',
       )
       return done(false, 403, 'Forbidden')
     }
@@ -1477,7 +1477,7 @@ const wss = new WebSocketServer({
 server.on('error', (err) => {
   console.error(
     err.code === 'EADDRINUSE'
-      ? `[monday] port ${PORT} on ${HOST} is already in use — stop whatever holds it or set JARVIS_BRIDGE_PORT`
+      ? `[monday] port ${PORT} on ${HOST} is already in use — stop whatever holds it or set MONDAY_BRIDGE_PORT`
       : `[monday] bridge could not listen on ${HOST}:${PORT}: ${err.message}`,
   )
   process.exit(1)
@@ -1508,7 +1508,7 @@ console.log(
 )
 console.log(
   `[monday] writes ${ALLOW_WRITES ? 'ENABLED' : 'disabled'}` +
-    (ALLOW_WRITES ? '' : ' — set JARVIS_ALLOW_WRITES=1 to permit shell/file/device actions'),
+    (ALLOW_WRITES ? '' : ' — set MONDAY_ALLOW_WRITES=1 to permit shell/file/device actions'),
 )
 // Asynchronous, so it lands a beat after the rest of the banner. Worth printing
 // at all because an extension that is simply not running is indistinguishable
@@ -1518,7 +1518,7 @@ if (DISABLED.size) console.log(`[monday] disabled: ${[...DISABLED].join(', ')}`)
 if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
   console.log(
     ok
-      ? `[monday] browser control ready${ALLOW_WRITES ? '' : ' (reading only — clicking and typing need JARVIS_ALLOW_WRITES=1)'}`
+      ? `[monday] browser control ready${ALLOW_WRITES ? '' : ' (reading only — clicking and typing need MONDAY_ALLOW_WRITES=1)'}`
       : '[monday] browser control unavailable — open Chrome with the Claude extension enabled',
   )
 })
@@ -1941,13 +1941,13 @@ wss.on('connection', (socket) => {
     if (!name || (id && seenTools.has(id))) return
     if (id) seenTools.add(id)
     // The display tool isn't work being done, it's the HUD drawing itself —
-    // announcing it would put "jarvis · display" in the tool badge and trigger
+    // announcing it would put "monday · display" in the tool badge and trigger
     // a "working on it" filler for something already on screen.
-    if (name === 'mcp__jarvis__display') return
+    if (name === 'mcp__monday_hud__display') return
     // The ui_* tools are the same case one step further: retinting the
     // interface is the interface talking about itself, not work being done for
     // the user, and the badge would be describing the very thing they can see.
-    if (name.startsWith('mcp__jarvis_ui__')) return
+    if (name.startsWith('mcp__monday_ui__')) return
     if (decideTool(name)) return sendTurn({ type: 'tool', name })
     if (id) heldTools.set(id, name)
   }
@@ -1968,7 +1968,7 @@ wss.on('connection', (socket) => {
       // connection rather than once.
       mcpServers: {
         ...MCP_SERVERS,
-        jarvis: displayServer(
+        monday_hud: displayServer(
           (panel) => send({ type: 'panel', panel }),
           (blade) => send({ type: 'blade', blade }),
           { camera: !DISABLED.has('camera') },
@@ -1976,18 +1976,18 @@ wss.on('connection', (socket) => {
         // The interface controls, on the same socket. A separate key because
         // MCP tool names are `mcp__<key>__<tool>` and one key can only carry
         // one server; the underscore in it is why decideTool and announceTool
-        // both name `jarvis_ui` explicitly.
+        // both name `monday_ui` explicitly.
         ...(DISABLED.has('interface')
           ? {}
-          : { jarvis_ui: uiServer((op, args) => send({ type: 'ui', op, args })) }),
+          : { monday_ui: uiServer((op, args) => send({ type: 'ui', op, args })) }),
         // The user's own Chrome, over the extension's native-host socket. It
         // holds no per-connection state, but it is built here with the rest so
         // the write gate is read once, at the same point as everything else.
         ...(DISABLED.has('browser')
           ? {}
-          : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
+          : { monday_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
-        ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+        ...(DISABLED.has('camera') ? {} : { monday_eyes: visionServer(ask) }),
         // Open-source models to delegate to. Always mounted: with no keys it
         // answers list_models by saying which keys it is waiting for.
         ...(DISABLED.has('models') ? {} : { monday_models: modelsServer() }),
@@ -2002,12 +2002,12 @@ wss.on('connection', (socket) => {
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
       systemPrompt: SYSTEM_PROMPT,
-      // Run from JARVIS's own workspace rather than the home directory. MCP
+      // Run from MONDAY's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
       // relative paths, and get auto-approved, only inside it.
       cwd: WORKSPACE,
-      // Only the built-ins JARVIS uses. Everything else is not merely denied
+      // Only the built-ins MONDAY uses. Everything else is not merely denied
       // but absent from the model's context. See builtinTools in policy.mjs.
       tools: builtinTools(ALLOW_WRITES),
       hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
@@ -2036,20 +2036,20 @@ wss.on('connection', (socket) => {
       model: MODEL,
       effort: EFFORT,
       maxTurns: 24,
-      // Nothing resumes a JARVIS session — every socket starts a new one — so
+      // Nothing resumes a MONDAY session — every socket starts a new one — so
       // the transcript the SDK writes by default is only ever a record: every
-      // question, every tool result (a page JARVIS read, a mail it opened, a
+      // question, every tool result (a page MONDAY read, a mail it opened, a
       // camera frame as base64) in ~/.claude/projects, beside your own Claude
       // Code history and listed by `claude --resume`. Off unless asked for.
-      persistSession: process.env.JARVIS_KEEP_TRANSCRIPTS === '1',
+      persistSession: process.env.MONDAY_KEEP_TRANSCRIPTS === '1',
       // Run the agent through something else — typically a sandbox wrapper
       // (bubblewrap, firejail, sandbox-exec) that execs the real CLI with the
       // arguments it was given. The SDK's bundled CLI is used when unset.
-      ...(process.env.JARVIS_CLAUDE_EXECUTABLE
-        ? { pathToClaudeCodeExecutable: process.env.JARVIS_CLAUDE_EXECUTABLE }
+      ...(process.env.MONDAY_CLAUDE_EXECUTABLE
+        ? { pathToClaudeCodeExecutable: process.env.MONDAY_CLAUDE_EXECUTABLE }
         : {}),
       permissionMode: 'default',
-      // Without this the SDK only emits whole assistant messages, and JARVIS
+      // Without this the SDK only emits whole assistant messages, and MONDAY
       // would sit silent until the entire answer was written. Partial events
       // are what let speech start on the first finished sentence.
       includePartialMessages: true,
@@ -2072,7 +2072,7 @@ wss.on('connection', (socket) => {
               // Every word of this can end up spoken, so it carries no command
               // to read out — the persona is forbidden from saying one aloud.
               message:
-                'Blocked: JARVIS is running in read-only mode and cannot take' +
+                'Blocked: MONDAY is running in read-only mode and cannot take' +
                 ' actions that change anything. Tell the user this action is' +
                 ' unavailable until they enable write access on the machine.',
             }
@@ -2171,7 +2171,7 @@ wss.on('connection', (socket) => {
       for await (const msg of session) {
         rawLog(sessionId, LANE, msg)
         normalize(msg)
-        if (process.env.JARVIS_DEBUG === '1') {
+        if (process.env.MONDAY_DEBUG === '1') {
           console.log(
             '[msg]',
             msg.type,
@@ -2187,7 +2187,7 @@ wss.on('connection', (socket) => {
           // This is the ONLY place spoken text arrives: there is no top-level
           // text_delta message in the SDK union and the 'assistant' message
           // carries no deltas either. Turn includePartialMessages off and
-          // JARVIS goes completely mute.
+          // MONDAY goes completely mute.
           case 'stream_event': {
             const ev = msg.event
             if (
@@ -2235,7 +2235,7 @@ wss.on('connection', (socket) => {
             // A result is not automatically a success. The error subtypes
             // carry no `result` field at all, so reporting them as 'done' with
             // empty text is indistinguishable from a turn that simply had
-            // nothing to say — the HUD stops spinning and JARVIS stands there
+            // nothing to say — the HUD stops spinning and MONDAY stands there
             // silent. Say what happened instead.
             if (msg.subtype === 'success') {
               sendTurn({

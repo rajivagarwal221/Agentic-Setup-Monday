@@ -125,7 +125,7 @@ export function isConnected(): boolean {
  * Connection state, for the UI.
  *
  * Worth surfacing because in bridge mode the socket *is* the conversation: all
- * of JARVIS's memory of the exchange lives in the agent session behind it, so a
+ * of MONDAY's memory of the exchange lives in the agent session behind it, so a
  * drop wipes the conversation while the transcript on screen still shows it.
  * Never fires on the direct path, which has no connection to lose.
  */
@@ -145,7 +145,7 @@ export function connectedLabels(): string[] {
  *
  * The bridge runs Claude through the Agent SDK on your Claude login, so its
  * lane is the CLI; the direct path is the Messages API from the browser. The
- * bridge's model is whatever it said on connect (JARVIS_MODEL); before that
+ * bridge's model is whatever it said on connect (MONDAY_MODEL); before that
  * first frame arrives it is simply unknown, which is better than a guess.
  */
 export function whoAnswered(): { lane: string; model: string } {

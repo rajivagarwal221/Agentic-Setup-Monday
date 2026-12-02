@@ -305,7 +305,7 @@ export default function App() {
     store.getState().setError(null)
     sfx.play('wake')
 
-    // "Jarvis, what's happening in AI this week" in one breath. Waiting for a
+    // "Monday, what's happening in AI this week" in one breath. Waiting for a
     // greeting he didn't need is the most common way an assistant wastes time.
     if (trailing) {
       void respond(trailing)
@@ -369,7 +369,7 @@ export default function App() {
     if (phase === 'offline' || phase === 'boot' || phase === 'dormant') return
 
     // People keep using his name as a vocative once they're already talking to
-    // him. Strip it rather than sending "jarvis" to the model as a question.
+    // him. Strip it rather than sending "monday" to the model as a question.
     if (BARE_NAME.test(text)) {
       listen(AWAIT_SPEECH_MS)
       return
@@ -441,7 +441,7 @@ export default function App() {
     watchBlades((blade) => store.getState().pushBlade(blade))
 
     /**
-     * JARVIS asking to see something.
+     * MONDAY asking to see something.
      *
      * Announced on screen for as long as it takes, with whatever he said he was
      * looking for. The camera's own light is on too, but a hardware light that
@@ -496,7 +496,7 @@ export default function App() {
       }
     })
 
-    // The interface is JARVIS's to drive. These arrive out of band, pushed
+    // The interface is MONDAY's to drive. These arrive out of band, pushed
     // mid-turn the way panels are, so a command can retint the reactor or put
     // something into orbit while he is still speaking the sentence about it.
     watchUi((op, args) => {
@@ -545,8 +545,8 @@ export default function App() {
     }
 
     // Pull the neural voice down during the boot sequence so the first
-    // "Hey Jarvis" isn't waiting on an 86MB download. Deliberately not awaited
-    // — if it's slow, JARVIS comes up on the system voice and swaps over the
+    // "Hey Monday" isn't waiting on an 86MB download. Deliberately not awaited
+    // — if it's slow, MONDAY comes up on the system voice and swaps over the
     // moment the model is ready.
     if (TTS_ENGINE === 'kokoro') {
       void kokoro.load()
@@ -658,7 +658,7 @@ export default function App() {
 
     const pump = () => {
       const st = store.getState()
-      // While speaking, follow JARVIS's own output rather than the mic, so the
+      // While speaking, follow MONDAY's own output rather than the mic, so the
       // orb lip-syncs instead of reacting to room noise.
       const lvl =
         st.phase === 'speaking' && speaker.current

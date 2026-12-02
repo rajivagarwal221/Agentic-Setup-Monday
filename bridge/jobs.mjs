@@ -16,7 +16,7 @@ import { saveReplyOutput, publicOutput } from './outputs.mjs'
  * phone is never invisible on the laptop.
  *
  * Every lane runs read-only here. The Claude lane gets only the read-only
- * built-ins, whatever JARVIS_ALLOW_WRITES says for the voice session.
+ * built-ins, whatever MONDAY_ALLOW_WRITES says for the voice session.
  *
  * Access needs the token in data/bridge-token, created on first start. The
  * HTTP server already refuses foreign hosts and browser origins; the token

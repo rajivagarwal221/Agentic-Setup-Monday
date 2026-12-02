@@ -13,7 +13,7 @@ export type Phase =
 /**
  * A card on the heads-up display.
  *
- * JARVIS authors the markup and picks the treatment — this is a delivery
+ * MONDAY authors the markup and picks the treatment — this is a delivery
  * envelope, not a template. The `html` is sanitised before it reaches the DOM.
  */
 export type Panel = {
@@ -61,12 +61,12 @@ export type Turn = {
 }
 
 /**
- * An image JARVIS has put into orbit around the reactor.
+ * An image MONDAY has put into orbit around the reactor.
  *
  * The reason this is a store record rather than something the scene owns: the
  * objects outlive the turn that created them and have to survive a re-render,
  * a phase change and a scene remount. Keeping them here means the scene stays
- * a pure function of state and JARVIS never has to ask what is already up.
+ * a pure function of state and MONDAY never has to ask what is already up.
  */
 export type OrbitObject = {
   id: string
@@ -105,7 +105,7 @@ export type UiEffect = {
 }
 
 /**
- * Everything JARVIS can change about his own appearance.
+ * Everything MONDAY can change about his own appearance.
  *
  * All of it is an override layer: at UI_DEFAULTS every field means "carry on as
  * before", so the interface is exactly the one that existed before any of this
@@ -138,7 +138,7 @@ export type UiState = {
     transcript: boolean   // the conversation log
     toolBadge: boolean    // the active-tool readout under the reactor
     suggestions: boolean  // the "try saying…" hint
-    brand: boolean        // the J.A.R.V.I.S. wordmark + status
+    brand: boolean        // the M.O.N.D.A.Y. wordmark + status
   }
   effect: UiEffect | null
 }
@@ -214,7 +214,7 @@ type State = {
   phase: Phase
   /** 0..1 mic loudness, drives the reactor pulse. */
   level: number
-  /** What JARVIS is currently reading aloud or has just said. */
+  /** What MONDAY is currently reading aloud or has just said. */
   caption: string
   turns: Turn[]
   activeTool: string | null
@@ -225,7 +225,7 @@ type State = {
   /** Whether the camera is on and hands are being tracked. Store-backed rather
    *  than read off the tracker, because the indicator has to re-render. */
   gestures: boolean
-  /** Set while JARVIS is taking a look, to whatever he said he was looking for.
+  /** Set while MONDAY is taking a look, to whatever he said he was looking for.
    *  null when he is not. The camera light is on either way — this says why. */
   looking: string | null
   /** Transient status line during boot, e.g. the voice model download. */
@@ -238,7 +238,7 @@ type State = {
   focusedBlade: string | null
   /** A blade thrown to full screen, or null. */
   expandedBlade: string | null
-  /** JARVIS's control over his own appearance. UI_DEFAULTS == the stock look. */
+  /** MONDAY's control over his own appearance. UI_DEFAULTS == the stock look. */
   ui: UiState
   /** What is typed in the chat box. In the store so the Outputs page can drop
    *  a saved reply into it as context ("Use in chat"). */

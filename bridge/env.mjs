@@ -3,7 +3,7 @@
  *
  * Imported first in server.mjs, because several modules read their settings at
  * import time. Values already present in the shell win, so a one-off
- * `JARVIS_MODEL=... npm run bridge` still overrides the file. Vite reads the
+ * `MONDAY_MODEL=... npm run bridge` still overrides the file. Vite reads the
  * same file for the browser but only ever exposes VITE_-prefixed names, so
  * provider keys kept here stay on the server side.
  */

@@ -308,7 +308,7 @@ body::after {
 }
 
 .log-user .log-text { opacity: 0.52; }
-.log-jarvis .log-text {
+.log-monday .log-text {
   color: #eaf9ff;
   text-shadow: 0 0 26px color-mix(in srgb, var(--accent) 45%, transparent);
 }
@@ -482,7 +482,7 @@ kbd {
   opacity: 0.62;
 }
 
-/* The design system JARVIS composes with. These class names live in three
+/* The design system MONDAY composes with. These class names live in three
    places and all three have to agree: here, in ALLOWED_CLASSES in
    src/ui/Panels.tsx — anything absent from that set is stripped before it
    reaches the DOM — and in the `display` tool description in
@@ -615,7 +615,7 @@ kbd {
 
 /* Web media -----------------------------------------------------------------
 
-   Everything below shows something JARVIS found rather than something he made:
+   Everything below shows something MONDAY found rather than something he made:
    image-search thumbnails, a clip, a YouTube result. It is loaded through the
    bridge proxy (see rewriteMedia in src/ui/Panels.tsx), so as far as the page
    is concerned it all comes from localhost.
@@ -800,7 +800,7 @@ kbd {
 /* Phones: strip to the essentials — no side rails, a smaller reactor margin,
    and a transcript that uses the full readable measure. Everything else keeps
    the same hierarchy; nothing is hidden that would leave the user guessing
-   what state JARVIS is in. */
+   what state MONDAY is in. */
 @media (max-width: 720px) {
   :root {
     --hud-inset: 20px;
@@ -1265,7 +1265,7 @@ kbd {
 /* ---------------------------------------------------------------------------
    Decoding text
 
-   JARVIS's half of the transcript resolves out of noise instead of simply
+   MONDAY's half of the transcript resolves out of noise instead of simply
    appearing. Two spans do the work: the ghost is the live scramble, the veil
    is the text that has not been reached yet — present in the DOM, and so in
    the accessibility tree and in the line wrapping, but not painted. Reserving
@@ -2013,7 +2013,7 @@ kbd {
 /* ---------------------------------------------------------------------------
    New HUD (reference frame)
 
-   The layout below is a ground-up rewrite to match the JARVIS reference
+   The layout below is a ground-up rewrite to match the MONDAY reference
    frame: a header strip across the top, a long vertical modules menu down
    the left, a compact control box pinned to the bottom-left, and a wide
    information feed centred along the bottom. The orb sits underneath and

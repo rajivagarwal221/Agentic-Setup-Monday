@@ -43,7 +43,7 @@ test('recall brings up related memories, rules and core facts, and the agent hea
 
 test('recall matches word forms and keywords, not just exact words', async () => {
   await fresh()
-  putMemory({ kind: 'project', text: 'Building Monday, a voice assistant', keywords: 'jarvis, agent, hud', importance: 4 })
+  putMemory({ kind: 'project', text: 'Building Monday, a voice assistant', keywords: 'monday, agent, hud', importance: 4 })
   const brain = createBrain({ timers: false, lanesFn: noLanes })
   assert.match(brain.recall('how is my agent doing').block, /Building Monday/)
   assert.match(brain.recall('buildings').block, /Building Monday/)

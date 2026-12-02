@@ -8,8 +8,8 @@
 
 lanes:
   claude:
-    model: claude-opus-5        # JARVIS_MODEL
-    effort: high                # JARVIS_EFFORT
+    model: claude-opus-5        # MONDAY_MODEL
+    effort: high                # MONDAY_EFFORT
   local:
     # llama.cpp, no Ollama: llama-server.exe under data/llama/<build>/ and a
     # .gguf under data/models/ are found on their own. Started on first use,
