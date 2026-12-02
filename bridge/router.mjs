@@ -137,6 +137,23 @@ const CODE = { test: (t) => CODE_WORDS.test(t) || ERROR_NAME.test(t) }
 /** Anything current: Hermes has no web tools here, Claude can browse. */
 const CURRENT = /\b(search|google|look ?up|latest|news|weather|right now|today'?s|currently|price of|stock|score|who won)\b/i
 
+// Match requests to act, while keeping explanations and code examples on the chosen lane.
+export function desktopRequest(text) {
+  const request = String(text ?? '').trim().replace(/^(?:(?:hey\s+)?monday[, ]+|please\s+|(?:can|could|would) you\s+|(?:ask|have|tell) (?:gemini|hermes|codex|claude) to\s+)+/i, '')
+  return /^(?:open|launch|switch to|focus|bring up|close)\s+\S/i.test(request)
+    || /^(?:click|double-click|select|type into|fill in|navigate to)\s+\S/i.test(request)
+    || /^(?:run|execute)\s+(?:(?:this|the|a|my)\s+)?(?:command|script|powershell|cmd|wsl|bash|git|npm|node|python|ls|pwd|dir)\b/i.test(request)
+    || /^(?:read|write|edit|create|save|list|inspect|show|find|rename|move|copy|update|append|type|go|change|redirect)\b.*(?:\b(?:file|folder|directory|desktop|windows?|tabs?|terminal|textbox|field)s?\b|[\\/]|[\w-]+\.[a-z0-9]{1,8}\b)/i.test(request)
+}
+
+function frontierTask(text) {
+  const terminal = /\b(?:terminal|cmd|wsl|git status|run (?:the )?(?:tests?|build|npm|command)|fix (?:the |this |a )?bug)\b/i
+  const browser = /\b(?:browser|chrome|website|web page|webpage|tabs?|https?:\/\/|search (?:the )?web|browse the web)\b/i
+  if (CODE.test(text) || terminal.test(text)) return 'codex-cli'
+  if (browser.test(text) || desktopRequest(text)) return 'antigravity'
+  return null
+}
+
 export function ruleRoute(text, available, env = process.env) {
   const t = String(text ?? '').trim()
   const cheapest = available.has('local') ? 'local' : available.has('free') ? 'free' : null
@@ -148,6 +165,10 @@ export function ruleRoute(text, available, env = process.env) {
   // Then a model you named in this very request.
   const named = namedLane(t)
   if (named && available.has(named.lane)) return { lane: named.lane, reason: `you asked for ${named.said}`, yours: true }
+  if (env.MONDAY_DESKTOP_ACTIONS === '1') {
+    const lane = frontierTask(t)
+    if (lane && available.has(lane)) return { lane, reason: lane === 'codex-cli' ? 'coding or terminal task' : 'browser or desktop task', yours: true }
+  }
   // Hermes as the brain: everything except what needs Monday's own hands
   // (screen, camera, your Chrome, the laptop) and very long inputs. Hermes
   // calls Claude, Codex, Antigravity or a free API itself when the work needs one.
@@ -370,6 +391,11 @@ export async function route(text, { override = null, env = process.env, fetcher 
     by,
     ms: Date.now() - started,
   })
+
+  if (env.MONDAY_DESKTOP_ACTIONS === '1' && desktopRequest(text)) {
+    const chosen = override && override !== 'auto' ? override : namedLane(text)?.lane ?? yourRoutes(env).find(r => r.re.test(text) && ids.has(r.lane))?.lane ?? frontierTask(text) ?? 'claude-cli'
+    return pick(chosen, 'computer action requested', 'rules')
+  }
 
   if (override && override !== 'auto') {
     if (ids.has(override)) return pick(override, 'chosen by you', 'override')

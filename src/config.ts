@@ -182,7 +182,7 @@ export const FAST_MODE = true
  * Wake-word engine.
  *   'speech'    — zero setup, uses the browser's SpeechRecognition to listen for
  *                 "hey monday". Chrome/Edge only, audio goes to Google.
- *   'porcupine' — recommended. Runs offline in WASM, "Monday" is a built-in
+ *   'porcupine' — recommended. Runs offline in WASM, a custom Monday model is required for this
  *                 keyword, far fewer false triggers. Needs a free AccessKey
  *                 from console.picovoice.ai.
  */

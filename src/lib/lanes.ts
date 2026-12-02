@@ -10,6 +10,7 @@ export type Lane = {
   label: string
   model: string | null
   available: boolean
+  defaultForChat?: boolean
   why: string
 }
 

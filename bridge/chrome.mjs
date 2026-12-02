@@ -688,7 +688,7 @@ be clicked. Use chrome_page_text instead when you only want the prose.`
 /**
  * @param {{ allowWrites: boolean }} options
  */
-export function chromeServer({ allowWrites }) {
+export function chromeTools({ allowWrites }) {
   const tools = [
     tool(
       'chrome_status',
@@ -936,6 +936,10 @@ export function chromeServer({ allowWrites }) {
     )
   }
 
+  return tools
+}
+
+export function chromeServer({ allowWrites } = {}) {
   return createSdkMcpServer({
     name: 'monday_chrome',
     version: '1.0.0',
@@ -947,7 +951,7 @@ export function chromeServer({ allowWrites }) {
     // Behind tool search the model would never think to look, and "open my
     // GitHub notifications" would quietly become a web search instead.
     alwaysLoad: true,
-    tools,
+    tools: chromeTools({ allowWrites }),
   })
 }
 

@@ -35,6 +35,8 @@ const MAX_EVENTS = 1500
 
 type State = {
   events: MondayEvent[]
+  shellRuns: { id: string; source?: string; command: string }[]
+  setShellRuns: (runs: State['shellRuns']) => void
   open: boolean
   loading: boolean
   loaded: boolean
@@ -76,6 +78,8 @@ function fold(list: MondayEvent[], ev: MondayEvent): MondayEvent[] {
 
 export const useActivity = create<State>((set, get) => ({
   events: [],
+  shellRuns: [],
+  setShellRuns: (shellRuns) => set({ shellRuns }),
   open: false,
   loading: false,
   loaded: false,

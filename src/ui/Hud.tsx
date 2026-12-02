@@ -10,6 +10,7 @@ import { TerminalLog } from './TerminalLog'
 import { FrequencyBar } from './FrequencyBar'
 import { Readouts } from './Readouts'
 import { Composer } from './Composer'
+import { useLanes } from '../lib/lanes'
 import { OutputsButton } from './Outputs'
 import { ActivityButton } from './Activity'
 import { MemoryButton } from './Memory'
@@ -107,7 +108,13 @@ export function Hud({ onSend, onStop }: { onSend: (text: string) => void; onStop
       </AnimatePresence>
 
       {/* Bottom — a horizontal frequency bar that moves with the mic level. */}
-      {ui.chrome.transcript && <FrequencyBar />}
+      <div className="hud-dock">
+        {ui.chrome.transcript && <FrequencyBar />}
+        <div className="hud-chat-row">
+          <ModelUsed />
+          <Composer onSend={onSend} onStop={onStop} />
+        </div>
+      </div>
 
       <AnimatePresence>
         {caption && (
@@ -127,8 +134,6 @@ export function Hud({ onSend, onStop }: { onSend: (text: string) => void; onStop
       {ui.chrome.suggestions && <Suggestions />}
 
       {error && <div className="v2-error">{error}</div>}
-
-      <Composer onSend={onSend} onStop={onStop} />
 
       <footer className="v2-foot">
         <span className="v2-hint">
@@ -153,6 +158,24 @@ export function Hud({ onSend, onStop }: { onSend: (text: string) => void; onStop
         </div>
       )}
       <GestureGuide live={gestures} />
+    </div>
+  )
+}
+
+
+function ModelUsed() {
+  const last = useLanes((s) => s.last)
+  const lanes = useLanes((s) => s.lanes)
+  const choice = useLanes((s) => s.choice)
+  const selected = lanes.find((lane) => lane.id === choice && lane.available)
+  const current = last ? lanes.find((lane) => lane.id === last.lane) : selected ?? lanes.find((lane) => lane.defaultForChat)
+  const model = last ? last.model : current?.model
+  const label = current?.label ?? last?.lane
+
+  return (
+    <div className="model-used" title={last?.reason ?? current?.why} aria-live="polite">
+      {model && label && model !== label && <span>{label} ·</span>}
+      <strong>{model || label || 'Auto model'}</strong>
     </div>
   )
 }

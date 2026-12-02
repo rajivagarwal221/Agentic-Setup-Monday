@@ -1,3 +1,4 @@
+import { trackAgentShell } from './agent-terminal.mjs'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -83,6 +84,7 @@ export function createJobs({ query, model, effort, workspace, tools, hooks, canU
     let text = ''
     let usage = null
     const announced = new Set()
+    const shell = trackAgentShell('Claude')
     try {
       const run = query({
         prompt,
@@ -103,6 +105,7 @@ export function createJobs({ query, model, effort, workspace, tools, hooks, canU
         },
       })
       for await (const msg of run) {
+        shell.claude(msg)
         on.raw(msg)
         if (msg.type === 'stream_event') {
           const ev = msg.event
@@ -134,6 +137,7 @@ export function createJobs({ query, model, effort, workspace, tools, hooks, canU
       }
     } finally {
       clearTimeout(timer)
+      shell.close()
       signal?.removeEventListener('abort', stop)
     }
     if (!text.trim()) throw new Error('Claude gave no answer')

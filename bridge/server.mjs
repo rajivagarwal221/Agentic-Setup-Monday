@@ -1,3 +1,4 @@
+import { frontierDesktopTurn, navigationGranted } from './frontier-desktop.mjs'
 import { conversation } from './conversation.mjs'
 /**
  * MONDAY local bridge.
@@ -25,7 +26,8 @@ import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { configured as configuredModels, modelsServer } from './models.mjs'
-import { laptopAvailable, laptopServer, openUrl } from './laptop.mjs'
+import { uptime as systemUptime } from 'node:os'
+import { laptopAvailable, laptopServer, laptopTelemetry, openUrl } from './laptop.mjs'
 import { playRequest, playTarget } from './quick-play.mjs'
 import { ACTION_MODEL, actionRequest, actionTurn, agentTools } from './action-agent.mjs'
 import { homedir, tmpdir } from 'node:os'
@@ -60,10 +62,12 @@ import { createBrain, SECRET, OPENER_MARK } from './brain.mjs'
 import { proxy as llamaProxy, hold as holdLocalModel } from './llama.mjs'
 import { hermesChat, hermesIsBrain, hermesOnLocalModel } from './hermes.mjs'
 import { groqRelay } from './groq.mjs'
-import { benchOnRefusal, lanes as laneList, namedLane, route, runCheap } from './router.mjs'
+import { callMe } from './phone.mjs'
+import { desktopRequest, namedLane, benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
 import { createPlans } from './planrun.mjs'
+import { agentShellRuns, trackAgentShell, watchAgentShellRuns } from './agent-terminal.mjs'
 import { createHandoffs } from './handoffs.mjs'
 import {
   saveOutput,
@@ -338,7 +342,10 @@ const ACCOUNT_CONNECTORS = process.env.MONDAY_ACCOUNT_CONNECTORS === '1'
  * The tool policy lives in policy.mjs so it can be tested on its own. Bound to
  * this process's write setting once, so everything below reads as before.
  */
-const decideTool = (name) => decidePolicy(name, ALLOW_WRITES)
+const DESKTOP = process.env.MONDAY_DESKTOP_ACTIONS === '1'
+const desktopTool = (name) => ['Bash', 'Write', 'Edit', 'NotebookEdit'].includes(name) ||
+  /^(?:mcp__monday_laptop__(?:open_app|close_app|open_target|window_action)|mcp__monday_chrome__chrome_(?:click|type|key|form_input|new_tab|close_tab|navigate))$/.test(name)
+const decideTool = (name) => decidePolicy(name, ALLOW_WRITES || (DESKTOP && desktopTool(name)))
 
 /**
  * The agent's working directory, and the only folder its file tools may use
@@ -368,11 +375,12 @@ const TOOL_ROOTS = fileRoots({
  * including the ones the CLI would otherwise approve on its own without
  * consulting canUseTool — see policy.mjs for the measurement.
  */
-const enforcePolicy = async (input) => {
+const desktopRoots = DESKTOP ? [...TOOL_ROOTS, join(homedir(), 'Desktop')] : TOOL_ROOTS
+const enforcePolicy = async (input, interactive = false) => {
   const verdict = checkToolUse(input.tool_name, input.tool_input, {
-    allowWrites: ALLOW_WRITES,
+    allowWrites: interactive === true && (ALLOW_WRITES || (DESKTOP && desktopTool(input.tool_name))),
     cwd: WORKSPACE,
-    roots: TOOL_ROOTS,
+    roots: interactive === true ? desktopRoots : TOOL_ROOTS,
   })
   let reason = verdict.allow ? null : verdict.reason
   if (!reason && input.tool_name === 'WebFetch') {
@@ -820,7 +828,13 @@ const jobs = createJobs({
 // Handoffs (phase 6): prompts finished in ChatGPT, Gemini, Claude or Canva by
 // you, with Downloads and copied chat links brought back. See handoffs.mjs.
 const handoffs = createHandoffs({ broadcast, record: (turn, type, data) => jobs.event(turn, type, data) })
-const plans = createPlans({ jobs, broadcast, claudeModel: MODEL, handoffs })
+const shellRuns = () => [...plans.activeShellRuns(), ...agentShellRuns()]
+const publishShellRuns = () => broadcast({ type: 'shell_runs', shellRuns: shellRuns() })
+const plans = createPlans({
+  jobs, claudeModel: MODEL, handoffs,
+  broadcast: (message) => message.type === 'shell_runs' ? publishShellRuns() : broadcast(message),
+})
+watchAgentShellRuns(publishShellRuns)
 // The brain (bridge/brain.mjs): what Monday knows about you, across conversations.
 const brain = createBrain({
   structured: (prompt, schema) => jobs.structured(prompt, schema),
@@ -971,6 +985,14 @@ const handleRequest = async (req, res) => {
         return json(200, { memory: block })
       }
       // … and tell it something worth keeping, as if you had said it.
+      // Hermes may ring your phone (yours only; capped, see bridge/phone.mjs).
+      if (req.method === 'POST' && req.url === '/jobs/call') {
+        const body = await readJson(req)
+        const r = await callMe({ message: body.message })
+        jobs.event(`call-${Date.now().toString(36)}`, 'phone_call', { message: String(body.message ?? '').slice(0, 200), from: 'hermes', left: r.left })
+        broadcast({ type: 'toast', text: 'Monday is calling your phone.' })
+        return json(200, r)
+      }
       if (req.method === 'POST' && req.url === '/jobs/remember') {
         const body = await readJson(req)
         const text = String(body.text ?? '').replace(/\s+/g, ' ').trim()
@@ -1143,6 +1165,12 @@ const handleRequest = async (req, res) => {
         : { sessions: recentSessions(Math.min(limit, 100)) }
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
     return res.end(JSON.stringify(body))
+  }
+
+  if (req.method === 'GET' && req.url === '/telemetry') {
+    const snapshot = await laptopTelemetry()
+    res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' })
+    return res.end(JSON.stringify({ ...snapshot, uptime: systemUptime() }))
   }
 
   if (req.method === 'GET' && req.url === '/health') {
@@ -1542,6 +1570,7 @@ const RESULT_FAILURES = {
 }
 
 wss.on('connection', (socket) => {
+  const claudeShell = trackAgentShell('Claude')
   console.log('[monday] client connected')
   // With Hermes thinking on the local model, it stays loaded while this HUD is
   // open; with Hermes on Groq it is only a fallback and loads when needed.
@@ -1680,6 +1709,18 @@ wss.on('connection', (socket) => {
       .map((h) => `User: ${h.q}\nMonday: ${h.a}`)
       .join('\n\n')
     const prompt = `${CLI_PREAMBLE}\n\n${memory ? `${memory}\n\n` : ''}${context ? `Earlier in this conversation:\n${context}\n\n` : ''}User: ${text}`
+    if (DESKTOP) {
+      const turn = answering
+      const r = await frontierDesktopTurn({
+        lane: decision.lane, prompt: prompt.replace(CLI_PREAMBLE, conversation), signal, disabled: DISABLED,
+        approve: async (name, args) => {
+          const reply = await ask('desktop_approval', { name, text: JSON.stringify(args, null, 2) }, 90_000)
+          return reply.approved === true && answering === turn && cancelledAsk !== turn && !signal.aborted
+        },
+        status: (name) => sendTurn({ type: 'tool', name }),
+      })
+      return { ...r, key, streamed: false }
+    }
     const r = await runCliLane(decision.lane, prompt, {
       signal,
       on: {
@@ -1750,13 +1791,14 @@ wss.on('connection', (socket) => {
   /** One turn on a non-agent lane (local, free, or a CLI). Falls back to Claude if it fails. */
   /**
    * One request on the action agent (bridge/action-agent.mjs). Returns true
-   * when the turn is finished here (done or stopped), false when the agent
-   * could not do it and the request should be routed as before.
+   * when the turn is finished here (done, declined or stopped), false when
+   * the agent could not do it and the request should be routed as before.
    */
   const actionAgentTurn = async (text, id, memFor) => {
     const ctrl = new AbortController()
     cheapAbort = ctrl
     const started = Date.now()
+    const terminal = trackAgentShell('Monday agent')
     emit('routing_decision', { lane: 'agent', model: process.env.MONDAY_ACTION_MODEL || ACTION_MODEL, reason: 'something to do; action agent', by: 'rules', ms: 0 })
     try {
       const chrome = !DISABLED.has('browser') && (await chromeAvailable().catch(() => false))
@@ -1765,16 +1807,15 @@ wss.on('connection', (socket) => {
         history: recent,
         memory: memFor('agent'),
         signal: ctrl.signal,
-        tools: agentTools({ disabled: DISABLED, chrome, signal: ctrl.signal }),
-        // A step without standing permission waits for your yes in the HUD.
-        // No answer in 90 s counts as no.
+        tools: agentTools({
+          disabled: DISABLED,
+          chrome,
+          signal: ctrl.signal,
+          onShellState: (running, command) => (running ? terminal.start('command', command ?? '') : terminal.finish('command')),
+        }),
         approve: async (name, args) => {
-          try {
-            const reply = await ask('desktop_approval', { name, text: JSON.stringify(args, null, 2) }, 90_000)
-            return reply.approved === true && answering === id && cancelledAsk !== id && !ctrl.signal.aborted
-          } catch {
-            return false
-          }
+          const reply = await ask('desktop_approval', { name, text: JSON.stringify(args, null, 2) }, 90_000)
+          return reply.approved === true && answering === id && cancelledAsk !== id && !ctrl.signal.aborted
         },
         onModel: (m) => console.log(`[monday] agent model call ${m.ms} ms${m.tokens ? `, ${m.tokens} tokens` : ''}${m.model ? ` (${m.model})` : ''}`),
         onTool: (phase, t) => {
@@ -1800,10 +1841,17 @@ wss.on('connection', (socket) => {
         return true
       }
       const message = String(err?.message ?? err)
+      if (err?.declined) {
+        emit('assistant_text', { key: `agent:${id}`, text: message })
+        sendTurn({ type: 'text', delta: message })
+        sendTurn({ type: 'done', text: message, costUsd: 0 })
+        return true
+      }
       console.warn(`[monday] action agent could not finish (${message.slice(0, 160)}); routing normally`)
       emit('error', { message: `Action agent: ${message.slice(0, 200)}; handing over` })
       return false
     } finally {
+      terminal.close()
       if (cheapAbort === ctrl) cheapAbort = null
     }
   }
@@ -1831,6 +1879,12 @@ wss.on('connection', (socket) => {
       if (ctrl.signal.aborted) {
         emit('cancelled', {})
         emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+        return
+      }
+      if (DESKTOP) {
+        const message = String(err?.message ?? err)
+        emit('error', { message })
+        sendTurn({ type: 'error', message, text: message })
         return
       }
       const benchedNow = benchOnRefusal(decision.lane, err)
@@ -1985,7 +2039,7 @@ wss.on('connection', (socket) => {
         // the write gate is read once, at the same point as everything else.
         ...(DISABLED.has('browser')
           ? {}
-          : { monday_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
+          : { monday_chrome: chromeServer({ allowWrites: ALLOW_WRITES || DESKTOP }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { monday_eyes: visionServer(ask) }),
         // Open-source models to delegate to. Always mounted: with no keys it
@@ -1995,13 +2049,13 @@ wss.on('connection', (socket) => {
         // acting tools on the write setting, as the browser server does.
         ...(DISABLED.has('laptop') || !laptopAvailable()
           ? {}
-          : { monday_laptop: laptopServer({ allowWrites: ALLOW_WRITES }) }),
+          : { monday_laptop: laptopServer({ allowWrites: ALLOW_WRITES || DESKTOP }) }),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: SYSTEM_PROMPT + (DESKTOP ? '\nUse the laptop and Chrome tools for requested computer actions. Use inspect_window and window_action for visible Windows controls and selecting tabs. For explicitly requested actions on files elsewhere on this PC use Bash with the absolute path. Never scrape Claude, ChatGPT or Gemini web interfaces. File tools can also use the Desktop. Use explore_folder for browsing or opening folders and switch_tab for selecting tabs. Explorer browsing, links and tab navigation have standing permission. Respect a declined action.' : ''),
       // Run from MONDAY's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -2009,8 +2063,16 @@ wss.on('connection', (socket) => {
       cwd: WORKSPACE,
       // Only the built-ins MONDAY uses. Everything else is not merely denied
       // but absent from the model's context. See builtinTools in policy.mjs.
-      tools: builtinTools(ALLOW_WRITES),
-      hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
+      tools: builtinTools(ALLOW_WRITES || DESKTOP),
+      hooks: { PreToolUse: [{ hooks: [async (input) => {
+        const verdict = await enforcePolicy(input, true)
+        if (verdict.hookSpecificOutput || !DESKTOP || !desktopTool(input.tool_name) || navigationGranted(input.tool_name, input.tool_input)) return verdict
+        const turn = answering
+        const details = JSON.stringify(input.tool_input, null, 2)
+        const reply = await ask('desktop_approval', { name: input.tool_name, text: details }, 90_000).catch(() => null)
+        if (reply?.approved === true && turn && answering === turn && cancelledAsk !== turn) return {}
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The computer action was not approved.' } }
+      }] }] },
       // No filesystem settings at all. Left to its default the SDK loads
       // ~/.claude/settings.json and settings.local.json exactly as the CLI
       // does — which on a working machine means a bypassPermissions default
@@ -2170,6 +2232,7 @@ wss.on('connection', (socket) => {
     try {
       for await (const msg of session) {
         rawLog(sessionId, LANE, msg)
+        claudeShell.claude(msg)
         normalize(msg)
         if (process.env.MONDAY_DEBUG === '1') {
           console.log(
@@ -2345,11 +2408,10 @@ wss.on('connection', (socket) => {
           if (agent) episodeTold = true
           return r.block
         }
-        // A lane you picked, or named in the request, is always respected.
-        const chosen = override && override !== 'auto' ? override : namedLane(text)?.lane
-        // "Play X (on YouTube/Spotify)" needs no model: open it now. Falls
-        // through to routing if the lookup or the opening fails.
-        const play = !chosen && !DISABLED.has('laptop') && laptopAvailable() ? playRequest(text) : null
+        const selected = override && override !== 'auto' ? override : namedLane(text)?.lane
+        // "Play X (on YouTube/Spotify)" needs no model: open it now. Skipped
+        // when you picked a lane, and falls through to routing if it fails.
+        const play = !selected && !DISABLED.has('laptop') && laptopAvailable() ? playRequest(text) : null
         if (play) {
           const started = Date.now()
           try {
@@ -2371,7 +2433,7 @@ wss.on('connection', (socket) => {
         // Groq's free API. If it cannot finish, routing carries on as before.
         // MONDAY_ACTION_AGENT=0 switches it off.
         if (
-          !chosen &&
+          !selected &&
           process.env.MONDAY_ACTION_AGENT !== '0' &&
           (process.env.GROQ_API_KEY || process.env.GROQ_API_KEY_2) &&
           actionRequest(text)
@@ -2379,10 +2441,20 @@ wss.on('connection', (socket) => {
           if (await actionAgentTurn(text, id, memFor)) return
           if (answering !== id) return
         }
+        if (DESKTOP && desktopRequest(text) && selected && selected !== LANE && !CLI_LANES.has(selected)) {
+          const reply = 'Choose Claude, Codex or Gemini to use Monday’s computer controls.'
+          sendTurn({ type: 'text', delta: reply })
+          sendTurn({ type: 'done', text: reply, costUsd: 0 })
+          return
+        }
         let decision
         try {
           decision = await route(text, { override, claudeModel: MODEL })
         } catch (err) {
+          if (DESKTOP && selected && selected !== LANE) {
+            sendTurn({ type: 'error', message: 'The selected model could not be reached.' })
+            return
+          }
           decision = { lane: LANE, model: MODEL, reason: `router failed: ${err?.message ?? err}`, by: 'rules', ms: 0 }
         }
         // A newer question or an interrupt arrived while routing: drop this one.
@@ -2394,6 +2466,16 @@ wss.on('connection', (socket) => {
           return
         }
         emit('routing_decision', decision)
+        if (DESKTOP && desktopRequest(text) && decision.lane !== LANE && !CLI_LANES.has(decision.lane)) {
+          const reply = 'Choose Claude, Codex or Gemini to use Monday’s computer controls.'
+          sendTurn({ type: 'text', delta: reply })
+          sendTurn({ type: 'done', text: reply, costUsd: 0 })
+          return
+        }
+        if (DESKTOP && selected && decision.lane !== selected) {
+          sendTurn({ type: 'error', message: 'The selected model is unavailable.' })
+          return
+        }
         if (decision.lane === LANE) toClaude(text, memFor(LANE))
         else await cheapTurn(decision, text, memFor)
       })
@@ -2516,6 +2598,7 @@ wss.on('connection', (socket) => {
   })
 
   socket.on('close', () => {
+    claudeShell.close()
     console.log('[monday] client disconnected')
     releaseLocalModel()
     endSession(sessionId)

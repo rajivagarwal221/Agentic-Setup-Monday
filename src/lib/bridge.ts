@@ -1,7 +1,7 @@
 import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
-import { ingestEvent, type MondayEvent } from './activity'
+import { ingestEvent, useActivity, type MondayEvent } from './activity'
 import { useLanes, type Lane } from './lanes'
 import { usePlans, type Plan, type MemoryItem } from './plans'
 import { useHandoffs, type Handoff } from './handoffs'
@@ -44,6 +44,7 @@ type Frame = {
   model?: string
   event?: MondayEvent
   lanes?: Lane[]
+  shellRuns?: { id: string; source?: string; command: string }[]
   output?: { prompt?: string; text?: string; lane?: string; model?: string }
   plan?: Plan
   plans?: Plan[]
@@ -195,6 +196,35 @@ function dispatch(ws: WebSocket) {
       return
     }
 
+    if (msg.type === 'desktop_approval' && msg.id) {
+      const id = msg.id
+      const dialog = document.createElement('dialog')
+      dialog.setAttribute('aria-label', 'Approve computer action')
+      const title = document.createElement('strong')
+      title.textContent = 'Allow Monday to use ' + (msg.name ?? 'this computer tool') + '?'
+      const details = document.createElement('pre')
+      details.textContent = msg.text ?? ''
+      details.style.cssText = 'max-height:50vh;max-width:min(75vw,52rem);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere'
+      const deny = document.createElement('button')
+      deny.textContent = 'Decline'
+      const allow = document.createElement('button')
+      allow.textContent = 'Allow once'
+      dialog.append(title, details, deny, allow)
+      document.body.append(dialog)
+      const dismiss = () => dialog.close()
+      const expiry = window.setTimeout(dismiss, 85_000)
+      ws.addEventListener('close', dismiss, { once: true })
+      dialog.addEventListener('close', () => {
+        window.clearTimeout(expiry)
+        ws.removeEventListener('close', dismiss)
+        dialog.remove()
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'reply', id, approved: dialog.returnValue === 'allow' }))
+      }, { once: true })
+      deny.onclick = dismiss
+      allow.onclick = () => dialog.close('allow')
+      dialog.showModal()
+      return
+    }
     if (msg.type === 'ready') {
       // The bridge announces immediately on connect from Claude Code's config,
       // then again with live status once the agent initialises. Keep listening
@@ -205,6 +235,8 @@ function dispatch(ws: WebSocket) {
       if (typeof msg.model === 'string') model = msg.model
       onServers?.(servers)
       firstReady.resolve()
+    } else if (msg.type === 'shell_runs' && Array.isArray(msg.shellRuns)) {
+      useActivity.getState().setShellRuns(msg.shellRuns)
     } else if (msg.type === 'event' && msg.event) {
       // The bridge's typed record of the turn, for the Activity drawer. Not
       // tied to a pending ask: it describes every turn, including ones
@@ -354,6 +386,7 @@ function connect(): Promise<WebSocket> {
       )
     }
     ws.onclose = () => {
+      if (socket === ws) useActivity.getState().setShellRuns([])
       // A close before open is just a failed dial; after open it's a lost
       // session, and the two want different handling.
       settle(new Error('The bridge closed the connection.'))

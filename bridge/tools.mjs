@@ -144,7 +144,8 @@ function killTree(child) {
   else child.kill('SIGKILL')
 }
 
-function runShell(command, cwd, signal) {
+function runShell(command, cwd, signal, onShellState) {
+  if (signal?.aborted) return Promise.reject(new Error('aborted'))
   return new Promise((resolveRun, reject) => {
     const [exe, args] =
       process.platform === 'win32'
@@ -164,7 +165,9 @@ function runShell(command, cwd, signal) {
       clearTimeout(timer)
       reject(err)
     })
+    child.once('spawn', () => onShellState?.(true))
     child.on('close', (code) => {
+      onShellState?.(false)
       clearTimeout(timer)
       signal?.removeEventListener('abort', stop)
       if (signal?.aborted) return reject(new Error('aborted'))
@@ -176,7 +179,7 @@ function runShell(command, cwd, signal) {
 }
 
 /** Runs one tool step. Resolves to its text output; throws with a reason. */
-export async function runTool(step, inputs, { signal, env = process.env } = {}) {
+export async function runTool(step, inputs, { signal, env = process.env, onShellState } = {}) {
   const problem = checkStep({ ...step, inputs }, env)
   if (problem) throw new Error(problem.replace(/^step \d+: /, ''))
   switch (step.tool) {
@@ -216,7 +219,7 @@ export async function runTool(step, inputs, { signal, env = process.env } = {}) 
     }
     case 'run_shell': {
       const cwd = inputs.cwd ? readablePath(inputs.cwd, env) : PROJECT
-      return runShell(inputs.command, cwd, signal)
+      return runShell(inputs.command, cwd, signal, onShellState)
     }
     case 'read_url': {
       const page = await readPage(inputs.url)

@@ -1,3 +1,4 @@
+import { trackAgentShell } from './agent-terminal.mjs'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
@@ -196,10 +197,12 @@ export function runCliLane(lane, prompt, { signal, on = {}, env = process.env, t
       },
     }
     const normalize = tool === 'codex' ? normalizeCodex : normalizeAgy
+    const shell = tool === 'codex' ? trackAgentShell('Codex') : null
 
     const finish = (err) => {
       if (settled) return
       settled = true
+      shell?.close()
       clearTimeout(timer)
       signal?.removeEventListener('abort', onAbort)
       if (err) reject(err)
@@ -230,6 +233,7 @@ export function runCliLane(lane, prompt, { signal, on = {}, env = process.env, t
         } catch {
           continue // not a whole JSON object; never guess at partial output
         }
+        shell?.codex(ev)
         on.raw?.(ev)
         try {
           normalize(ev, out)

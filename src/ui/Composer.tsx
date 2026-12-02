@@ -20,7 +20,8 @@ export function Composer({ onSend, onStop }: { onSend: (text: string) => void; o
   const lanes = useLanes((s) => s.lanes)
   const choice = useLanes((s) => s.choice)
   const setChoice = useLanes((s) => s.setChoice)
-  const last = useLanes((s) => s.last)
+  const picker = useRef<HTMLDetailsElement>(null)
+  const selected = lanes.find((lane) => lane.id === choice)?.label ?? 'Auto'
   const ready = phase !== 'offline' && phase !== 'boot'
   // Stop is offered whenever a turn is in flight, typed or spoken.
   const busy = phase === 'thinking' || phase === 'tooling' || phase === 'speaking'
@@ -48,32 +49,48 @@ export function Composer({ onSend, onStop }: { onSend: (text: string) => void; o
         send()
       }}
     >
-      {last && (
-        <div className="route-chip" title={last.reason} aria-live="polite">
-          <span className="route-arrow" aria-hidden>
-            →
-          </span>
-          {last.lane}
-          {last.model ? ` · ${last.model}` : ''}
-          <span className="route-by">{last.by === 'override' ? 'your pick' : last.by}</span>
-        </div>
-      )}
       {lanes.length > 0 && (
-        <select
-          className="lane-pick"
-          value={choice}
-          onChange={(e) => setChoice(e.target.value)}
-          aria-label="Which lane answers"
-          title="Auto lets the router choose; pick a lane to force it"
+        <details
+          className="model-picker"
+          ref={picker}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !event.currentTarget.open) return
+            event.preventDefault()
+            event.stopPropagation()
+            event.currentTarget.querySelector('summary')?.focus()
+            event.currentTarget.open = false
+          }}
         >
-          <option value="auto">Auto</option>
-          {lanes.map((l) => (
-            <option key={l.id} value={l.id} disabled={!l.available}>
-              {l.label}
-              {l.available ? (l.model && l.id !== 'claude-cli' ? ` (${l.model})` : '') : ` (${l.why})`}
-            </option>
-          ))}
-        </select>
+          <summary aria-label={`Select model · ${selected}`}>{selected}<span aria-hidden>⌄</span></summary>
+          <div className="model-picker-list" role="group" aria-label="Select model">
+            <div className="model-picker-heading">Select model</div>
+            {[
+              { id: 'auto', label: 'Auto', available: true, detail: 'Monday chooses a model' },
+              ...lanes.map((lane) => ({
+                ...lane,
+                detail: lane.available ? (lane.model === 'default' ? null : lane.model) : lane.why,
+              })),
+            ].map((lane) => (
+              <button
+                key={lane.id}
+                type="button"
+                disabled={!lane.available}
+                aria-pressed={choice === lane.id}
+                onClick={() => {
+                  setChoice(lane.id)
+                  picker.current?.querySelector('summary')?.focus()
+                  if (picker.current) picker.current.open = false
+                }}
+              >
+                <span>{lane.label}{lane.detail && <small>{lane.detail}</small>}</span>
+                {choice === lane.id && <span aria-hidden>✓</span>}
+              </button>
+            ))}
+          </div>
+        </details>
       )}
       <textarea
         id="composer"
@@ -81,7 +98,7 @@ export function Composer({ onSend, onStop }: { onSend: (text: string) => void; o
         rows={1}
         value={draft}
         disabled={!ready}
-        placeholder={ready ? 'Type to Monday · Enter to send' : 'Power on to type'}
+        placeholder={ready ? 'Type to Monday' : 'Power on to type'}
         aria-label="Message Monday"
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {

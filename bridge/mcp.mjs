@@ -278,6 +278,28 @@ server.registerTool(
 )
 
 server.registerTool(
+  'call_me',
+  {
+    title: "Ring the user's phone",
+    description:
+      "Ring the user's own phone and speak a short message aloud. Only the user's number can be called. Use it only " +
+      'when the user asked to be called (a reminder or alarm they set) or for something urgent they would want to ' +
+      'hear about at once; never for chit-chat or anything a text message would do. At most 5 calls a day and one ' +
+      'every 10 minutes; calls cost money.',
+    inputSchema: { message: z.string().min(2).max(400).describe('What to say when they pick up, in one or two spoken sentences.') },
+    annotations: { openWorldHint: true },
+  },
+  async ({ message }) => {
+    try {
+      const r = await call('/jobs/call', { message })
+      return ok(`Calling now (${r.status}). ${r.left} call${r.left === 1 ? '' : 's'} left today.`)
+    } catch (err) {
+      return fail(err)
+    }
+  },
+)
+
+server.registerTool(
   'remember',
   {
     title: 'Tell Monday something worth keeping',

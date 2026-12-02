@@ -1,21 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
-
-/**
- * The right-side telemetry column.
- *
- * Each row is an icon + value + bar gauge. The icons are inline SVG so they
- * pick up the HUD accent through currentColor, and the bars share the same
- * fill treatment as the rest of the chrome so the column reads as a single
- * instrument rather than a widget pile.
- *
- * Values are dressing — randomised drift on a slow timer — with one
- * exception: SIG reads the real mic level from the store so you can see
- * your own voice move a number.
- */
-
-const randAround = (centre: number, spread: number) =>
-  centre + (Math.random() * 2 - 1) * spread
+import { BACKEND, BRIDGE_HTTP_URL } from '../config'
 
 /* ----------------------------------------------------------------- icons */
 
@@ -72,95 +57,77 @@ const ICON = {
       <path d="M12 7v5l3 2" />
     </Ic>
   ),
-  rng: (
-    <Ic>
-      <rect x="4" y="4" width="16" height="16" rx="2" />
-      <circle cx="9" cy="9" r="1.2" fill="currentColor" />
-      <circle cx="15" cy="9" r="1.2" fill="currentColor" />
-      <circle cx="9" cy="15" r="1.2" fill="currentColor" />
-      <circle cx="15" cy="15" r="1.2" fill="currentColor" />
-      <circle cx="12" cy="12" r="1.2" fill="currentColor" />
-    </Ic>
-  ),
 }
 
 /* ------------------------------------------------------------------ comp */
 
 export function Readouts() {
   const level = useStore((s) => s.level)
-  const [tick, setTick] = useState(0)
+  const [snap, setSnap] = useState<Partial<Record<'cpu' | 'mem' | 'temperature' | 'battery' | 'network' | 'uptime', number | null>>>({})
+  const [status, setStatus] = useState(BACKEND === 'bridge' ? 'Loading' : 'Unavailable')
 
   useEffect(() => {
-    const id = setInterval(() => setTick((n) => n + 1), 800)
-    return () => clearInterval(id)
+    if (BACKEND !== 'bridge') return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    const sample = async () => {
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(22_000)])
+        const response = await fetch(`${BRIDGE_HTTP_URL}/telemetry`, { signal })
+        if (!response.ok) throw new Error('Telemetry unavailable')
+        const data = await response.json()
+        if (controller.signal.aborted) return
+        setSnap(data)
+        setStatus('Live')
+      } catch {
+        if (controller.signal.aborted) return
+        setSnap({})
+        setStatus('Unavailable')
+      }
+      timer = setTimeout(sample, 5_000)
+    }
+    void sample()
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [])
 
-  const [snap, setSnap] = useState(() => ({
-    cpu: 32,
-    mem: 54,
-    tmp: 42,
-    pwr: 97,
-    net: 128,
-  }))
-
-  useEffect(() => {
-    setSnap((s) => ({
-      cpu: Math.max(6, Math.min(99, randAround(s.cpu, 8))),
-      mem: Math.max(20, Math.min(98, randAround(s.mem, 4))),
-      tmp: Math.max(28, Math.min(82, randAround(s.tmp, 2.5))),
-      pwr: Math.max(80, Math.min(100, randAround(s.pwr, 1.2))),
-      net: Math.max(12, Math.min(512, randAround(s.net, 42))),
-    }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tick])
-
-  const rows: {
-    key: keyof typeof ICON
-    label: string
-    value: string
-    bar: number
-  }[] = [
-    { key: 'cpu', label: 'CPU', value: `${snap.cpu.toFixed(0)}%`, bar: snap.cpu / 100 },
-    { key: 'mem', label: 'MEM', value: `${snap.mem.toFixed(0)}%`, bar: snap.mem / 100 },
-    { key: 'tmp', label: 'TMP', value: `${snap.tmp.toFixed(0)}°C`, bar: (snap.tmp - 20) / 60 },
-    { key: 'pwr', label: 'PWR', value: `${snap.pwr.toFixed(1)}%`, bar: snap.pwr / 100 },
-    { key: 'net', label: 'NET', value: `${snap.net.toFixed(0)}k/s`, bar: snap.net / 512 },
-    { key: 'sig', label: 'SIG', value: (level * 100).toFixed(0).padStart(3, '0'), bar: level },
-    {
-      key: 'unx',
-      label: 'UNX',
-      value: Math.floor(Date.now() / 1000).toString(16).toUpperCase().slice(-6),
-      bar: 0.6,
-    },
-    {
-      key: 'rng',
-      label: 'RNG',
-      value: Math.floor(Math.random() * 0xffff).toString(16).padStart(4, '0').toUpperCase(),
-      bar: Math.random(),
-    },
-  ]
+  const available = (value: number | null | undefined): value is number =>
+    typeof value === 'number' && Number.isFinite(value)
+  const fmt = (value: number | null | undefined, format: (n: number) => string) =>
+    available(value) ? format(value) : '—'
+  const percent = (n: number) => `${Math.round(n)}%`
+  const rows = [
+    { key: 'cpu', label: 'CPU', title: 'CPU load', value: fmt(snap.cpu, percent), bar: (snap.cpu ?? 0) / 100 },
+    { key: 'mem', label: 'MEM', title: 'Physical memory in use', value: fmt(snap.mem, percent), bar: (snap.mem ?? 0) / 100 },
+    { key: 'tmp', label: 'TMP', title: 'Hottest reported Windows thermal zone', value: fmt(snap.temperature, (n) => `${Math.round(n)}°C`) },
+    { key: 'pwr', label: 'PWR', title: 'Battery charge', value: fmt(snap.battery, percent), bar: (snap.battery ?? 0) / 100 },
+    { key: 'net', label: 'NET', title: 'Total network send and receive rate', value: fmt(snap.network, (n) =>
+      n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB/s` : `${(n / 1_000).toFixed(1)} kB/s`) },
+    { key: 'sig', label: 'SIG', title: 'Microphone signal level', value: percent(level * 100), bar: level },
+    { key: 'unx', label: 'UP', title: 'System uptime', value: fmt(snap.uptime, (n) =>
+      `${Math.floor(n / 3600)}h ${Math.floor(n / 60) % 60}m`) },
+  ] as const
 
   return (
-    <aside className="rd" aria-hidden>
+    <aside className="rd" aria-label="System telemetry">
       <div className="rd-head">
         <span className="rd-title">TELEMETRY</span>
-        <span className="rd-seq">{String(tick).padStart(4, '0')}</span>
+        <span className="rd-seq">{status}</span>
       </div>
       <div className="rd-rows">
         {rows.map((r) => (
-          <div key={r.key} className="rd-row">
+          <div key={r.key} className="rd-row" title={r.title}>
             <span className="rd-icon">{ICON[r.key]}</span>
             <div className="rd-main">
               <div className="rd-top">
                 <span className="rd-label">{r.label}</span>
                 <span className="rd-value">{r.value}</span>
               </div>
-              <span className="rd-bar">
+              {'bar' in r && <span className="rd-bar">
                 <span
                   className="rd-bar-fill"
                   style={{ transform: `scaleX(${Math.max(0, Math.min(1, r.bar))})` }}
                 />
-              </span>
+              </span>}
             </div>
           </div>
         ))}

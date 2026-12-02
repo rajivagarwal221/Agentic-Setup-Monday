@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Caudex:wght@700&family=Rajdhani:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400&display=swap');
 
 :root {
   /* The interface lavender. A soft violet drawn from the pale-purple end of
@@ -3381,20 +3381,10 @@ kbd {
   .out-open { margin-left: 12px; }
 }
 
-/* Lavender v2 frame: the chat box floats centred above the waveform (which
-   owns 44-134px from the bottom), and the caption steps up above it. */
-.hud.v2 .composer {
-  position: absolute;
-  left: 50%;
-  bottom: 142px;
-  transform: translateX(-50%);
-  z-index: 6;
-}
 .hud.v2 .v2-caption { bottom: 200px; }
 .v2-top .out-open { margin-left: 18px; }
 .v2-top .v2-status { margin-left: auto; }
 @media (max-width: 820px) {
-  .hud.v2 .composer { bottom: 128px; }
   .hud.v2 .v2-caption { bottom: 184px; }
 }
 
@@ -3569,27 +3559,118 @@ kbd {
 .lane-pick option { background: #0a0820; color: #f1edff; }
 .lane-pick option:disabled { color: rgba(241, 237, 255, 0.4); }
 
-.route-chip {
+.model-picker { flex: none; position: relative; z-index: 1; font: 13px/1.3 system-ui, sans-serif; }
+.model-picker summary { display: flex; gap: 6px; align-items: center; padding: 7px 6px; cursor: pointer; list-style: none; text-transform: none; }
+.model-picker summary::-webkit-details-marker { display: none; }
+.model-picker summary:focus-visible,
+.model-picker-list button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.model-picker-list {
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px);
-  max-width: 100%;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
-  background: rgba(10, 8, 32, 0.7);
-  color: color-mix(in srgb, var(--accent) 85%, white);
-  font: 9.5px 'JetBrains Mono', monospace;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: auto;
+  width: min(250px, calc(100vw - 32px));
+  max-height: min(380px, 55vh);
+  overflow: auto;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: 8px;
+  background: #171329;
+  color: #f1edff;
+  box-shadow: 0 8px 24px #0008;
+  text-transform: none;
+  letter-spacing: normal;
 }
-.route-arrow { opacity: 0.6; }
-.route-by { opacity: 0.5; letter-spacing: 0.16em; text-transform: uppercase; font-size: 8.5px; }
+.model-picker-heading { padding: 6px 9px; color: #afa3cb; }
+.model-picker-list button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.model-picker-list button small { display: block; color: #afa3cb; overflow-wrap: anywhere; }
+.model-picker-list button:enabled:hover,
+.model-picker-list button[aria-pressed="true"] { background: #2b2242; }
+.model-picker-list button:disabled { opacity: 0.55; cursor: not-allowed; }
+@media (max-width: 560px) {
+  .model-picker { position: static; }
+  .model-picker-list { left: auto; right: 0; }
+}
+
+.hud-dock {
+  position: absolute;
+  inset-inline: var(--hud-inset, 34px);
+  bottom: 34px;
+  z-index: 6;
+  pointer-events: none;
+}
+.hud-dock .wave {
+  position: relative;
+  inset: auto;
+  padding: 0;
+}
+.hud-chat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(10px, 2vw, 24px);
+  max-width: 860px;
+}
+.hud-chat-row .model-used {
+  min-width: 0;
+  max-width: 42%;
+  margin-top: 0;
+}
+.hud-chat-row .composer {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.hud-chat-row .composer textarea::placeholder {
+  color: #c1b4e1;
+  opacity: 1;
+  font-size: 15px;
+  font-weight: 500;
+}
+.hud-chat-row .composer textarea:focus-visible {
+  box-shadow: inset 0 -1px var(--accent);
+}
+.model-used {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 5px;
+  color: color-mix(in srgb, var(--accent) 85%, white);
+  font: 11px/1.3 system-ui, sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.model-used strong {
+  font-family: 'Caudex', Georgia, serif;
+  font-size: clamp(10px, 1.4vw, 14px);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  color: #f1edff;
+}
+@media (max-width: 820px) {
+  .hud-dock { inset-inline: 16px; bottom: 24px; }
+}
+@media (max-width: 420px) {
+  .hud-chat-row .composer { flex-wrap: wrap; }
+  .hud-chat-row .composer textarea { flex-basis: 100%; order: -1; }
+}
 
 @media (max-width: 420px) {
   .lane-pick { max-width: 74px; padding: 0 4px; }

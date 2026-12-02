@@ -57,22 +57,56 @@ Get-Process | Where-Object { $_.MainWindowTitle } | Sort-Object ProcessName |
 
 /** Asks the window to close, as clicking the X would, so unsaved work can prompt. */
 const CLOSE_APP = `
-$q = $env:MONDAY_ARG
-$procs = @(Get-Process | Where-Object { $_.MainWindowTitle -and ($_.ProcessName -like "*$q*" -or $_.MainWindowTitle -like "*$q*") })
-if (-not $procs.Count) {
-  # Store apps (Calculator, WhatsApp) draw inside a shared host process and own
-  # no window themselves, so they are matched by process name in this session
-  # and stopped; Windows restores their state on the next launch.
-  if ($q.Length -lt 3) { Write-Output "NOT_FOUND"; exit }
-  $me = (Get-Process -Id $PID).SessionId
-  $procs = @(Get-Process | Where-Object { $_.SessionId -eq $me -and $_.ProcessName -like "*$q*" })
-  if (-not $procs.Count) { Write-Output "NOT_FOUND"; exit }
-  $procs | Stop-Process -ErrorAction SilentlyContinue
-  Write-Output "CLOSED $(($procs | Select-Object -ExpandProperty ProcessName -Unique) -join ', ')"
-  exit
+$q = $env:MONDAY_ARG.Trim()
+if (!$q) { throw "Choose a window first." }
+$windows = @(Get-Process | Where-Object { $_.MainWindowTitle })
+$hits = @($windows | Where-Object { $_.MainWindowTitle -eq $q })
+if (!$hits.Count) { $hits = @($windows | Where-Object { $_.ProcessName -eq $q }) }
+if ($hits.Count -gt 1) { throw "Several windows match. Choose an exact window title." }
+if (!$hits.Count) { Write-Output "NOT_FOUND"; exit }
+if (!$hits[0].CloseMainWindow()) { throw "The window did not accept the close request." }
+Write-Output "CLOSED $($hits[0].MainWindowTitle)"`
+
+// Windows accessibility controls have runtime IDs, so duplicate captions and
+// changing focus cannot redirect an approved click or edit to a different field.
+const WINDOW_CONTROL = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$a = $env:MONDAY_ARG | ConvertFrom-Json
+$windows = @(Get-Process | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle -eq $a.window })
+if ($windows.Count -ne 1) { throw 'Choose one exact open window title from list_windows.' }
+if ($a.action -eq 'switch_tab' -and $windows[0].ProcessName -notin @('chrome','msedge','firefox','explorer')) { throw 'Choose a browser or File Explorer window.' }
+$root = [System.Windows.Automation.AutomationElement]::FromHandle($windows[0].MainWindowHandle)
+if ($a.action -eq 'focus') {
+  $shell = New-Object -ComObject WScript.Shell
+  if (!$shell.AppActivate($windows[0].Id)) { throw 'Windows could not focus that app.' }
+  Write-Output 'Activated the application.'; exit
 }
-$procs | ForEach-Object { [void]$_.CloseMainWindow() }
-Write-Output "CLOSED $(($procs | Select-Object -ExpandProperty ProcessName -Unique) -join ', ')"`
+$nodes = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+foreach ($node in $nodes) {
+  $c = $node.Current
+  if ($c.IsOffscreen -or $c.IsPassword -or !$c.IsEnabled) { continue }
+  $id = $node.GetRuntimeId() -join '.'
+  if ($a.action -eq 'inspect') {
+    if ($c.Name -or $c.ControlType.ProgrammaticName -eq 'ControlType.Edit') {
+      "$id  $($c.ControlType.ProgrammaticName)  $($c.Name)"
+    }
+    continue
+  }
+  if ($id -ne $a.control) { continue }
+  switch ($a.action) {
+    'click' { $node.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    'switch_tab' {
+      if ($c.ControlType -ne [System.Windows.Automation.ControlType]::TabItem) { throw 'Choose a tab item.' }
+      $node.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    }
+    'select' { $node.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+    'type' { $node.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$a.value) }
+    default { throw 'Unknown window action.' }
+  }
+  Write-Output 'Windows accepted the action.'; exit
+}
+if ($a.action -ne 'inspect') { throw 'The control changed. Inspect the window again.' }`
 
 const STATUS = `
 $os = Get-CimInstance Win32_OperatingSystem
@@ -97,12 +131,6 @@ const guard = (fn) => async (args) => {
 
 export const laptopAvailable = () => process.platform === 'win32'
 
-/*
- * Plain functions for the bridge's own callers (quick play, the action
- * agent), outside the MCP server. Same constant scripts; the argument still
- * travels in $env:MONDAY_ARG.
- */
-
 /** Opens a web address in the default browser. Throws if Windows would not. */
 export async function openUrl(url) {
   if (!/^https:\/\//i.test(url)) throw new Error('Only https addresses are opened directly.')
@@ -123,7 +151,47 @@ export const listWindows = () => run(LIST_WINDOWS)
 /** CPU, memory, disk, battery and uptime as text lines. */
 export const laptopStatus = () => run(STATUS)
 
-export function laptopServer({ allowWrites = false } = {}) {
+const TELEMETRY = `
+$cpu = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+$os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+$battery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+$thermal = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | Where-Object { $_.CurrentTemperature -gt 0 }
+# The Windows performance counter can expose ACPI zones even when root/wmi is unavailable.
+$temperatures = @($thermal | ForEach-Object { $_.CurrentTemperature / 10 - 273.15 })
+if (-not $temperatures.Count) {
+  $temperatures = @(Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue |
+    ForEach-Object {
+      if ($_.HighPrecisionTemperature -gt 0) { $_.HighPrecisionTemperature / 10 - 273.15 }
+      elseif ($_.Temperature -gt 0) { $_.Temperature - 273.15 }
+    })
+}
+$temperature = ($temperatures | Measure-Object -Maximum).Maximum
+$network = Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'Loopback' }
+[pscustomobject]@{
+  cpu = $cpu.PercentProcessorTime
+  mem = $(if ($os.TotalVisibleMemorySize -gt 0) { 100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize) })
+  temperature = $temperature
+  battery = $battery.EstimatedChargeRemaining
+  network = $(if ($network) { ($network | Measure-Object BytesTotalPersec -Sum).Sum })
+} | ConvertTo-Json -Compress`
+
+let telemetryAt = 0
+let telemetrySample
+
+export function laptopTelemetry() {
+  if (!laptopAvailable()) return Promise.resolve({})
+  if (!telemetrySample || Date.now() - telemetryAt >= 5_000) {
+    telemetryAt = Infinity
+    telemetrySample = run(TELEMETRY)
+      .then(JSON.parse)
+      .then((sample) => Object.fromEntries(Object.entries(sample).map(([key, value]) => [key, Number.isFinite(value) ? value : null])))
+      .catch(() => ({}))
+      .finally(() => { telemetryAt = Date.now() })
+  }
+  return telemetrySample
+}
+
+export function laptopTools({ allowWrites = false } = {}) {
   const looking = [
     tool(
       'list_apps',
@@ -147,7 +215,46 @@ export function laptopServer({ allowWrites = false } = {}) {
     ),
   ]
 
+  looking.push(tool('get_active_window', 'Get the active window and focused control.', {}, guard(async () => text(await run(`
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$node = [System.Windows.Automation.AutomationElement]::FocusedElement
+if (!$node) { throw 'No focused control is available.' }
+$walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+$focus = if ($node.Current.IsPassword) { 'Password field' } else { $node.Current.Name }
+while ($node -and $node.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) { $node = $walker.GetParent($node) }
+"Window: $($node.Current.Name); control: $focus"`)))))
+  looking.push(tool('inspect_window', 'List the visible accessibility controls of an exact open window. Use their IDs for window_action.', {
+    window: z.string().min(1),
+  }, guard(async (args) => text((await run(WINDOW_CONTROL, JSON.stringify({ ...args, action: 'inspect' }))) || 'No accessible controls in this window.'))))
+
   const acting = [
+    tool('explore_folder', 'List a Windows folder or open it in File Explorer. Omit path for the home folder.', {
+      path: z.string().optional(), open: z.boolean().optional(),
+    }, guard(async args => text(await run(`
+$ErrorActionPreference = 'Stop'
+$a = $env:MONDAY_ARG | ConvertFrom-Json
+$folderPath = if ($a.path) { $a.path } else { [Environment]::GetFolderPath('UserProfile') }
+$folder = Get-Item -LiteralPath $folderPath
+if (!$folder.PSIsContainer -or $folder.PSProvider.Name -ne 'FileSystem') { throw 'Choose a filesystem folder.' }
+if ($a.open) { (New-Object -ComObject Shell.Application).Explore($folder.FullName) }
+$folder.FullName
+$entries = @(Get-ChildItem -LiteralPath $folder.FullName | Select-Object -First 201)
+$entries | Select-Object -First 200 | ForEach-Object { if ($_.PSIsContainer) { "[folder] $($_.Name)" } else { $_.Name } }
+if (!$entries.Count) { '(empty folder)' }
+if ($entries.Count -gt 200) { '(first 200 entries)' }`, JSON.stringify(args))))),
+    tool('switch_tab', 'Select a visible browser or Explorer tab using its exact window title and tab control ID from inspect_window.', {
+      window: z.string().min(1), control: z.string().min(1),
+    }, guard(async args => text(await run(WINDOW_CONTROL, JSON.stringify({ ...args, action: 'switch_tab' }))))),
+    tool('window_action', 'Focus an app, invoke a button, select a tab or replace the text in an editable field. Inspect the exact window first.', {
+      window: z.string().min(1),
+      action: z.enum(['focus', 'click', 'select', 'type']),
+      control: z.string().optional(),
+      value: z.string().optional(),
+    }, guard(async (args) => {
+      if (args.action !== 'focus' && !args.control) return error('Choose a control from inspect_window.')
+      if (args.action === 'type' && args.value === undefined) return error('Provide the requested text.')
+      return text(await run(WINDOW_CONTROL, JSON.stringify(args)))
+    })),
     tool(
       'open_app',
       'Open an installed application by name — "Spotify", "VS Code", "Calculator", ' +
@@ -187,6 +294,10 @@ export function laptopServer({ allowWrites = false } = {}) {
     ),
   ]
 
+  return allowWrites ? [...looking, ...acting] : looking
+}
+
+export function laptopServer({ allowWrites = false } = {}) {
   return createSdkMcpServer({
     name: 'monday_laptop',
     version: '1.0.0',
@@ -196,6 +307,6 @@ export function laptopServer({ allowWrites = false } = {}) {
         ? 'You can open and close applications, files and folders.'
         : 'Read-only: you can see what is installed and running but not open or close anything.'),
     alwaysLoad: true,
-    tools: allowWrites ? [...looking, ...acting] : looking,
+    tools: laptopTools({ allowWrites }),
   })
 }

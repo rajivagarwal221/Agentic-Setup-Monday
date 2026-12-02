@@ -32,6 +32,13 @@ export const REUSE_AT = 0.8
 export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   const plans = new Map()
   const controllers = new Map()
+  const shellRuns = new Map()
+  const activeShellRuns = () => [...shellRuns.values()]
+  const reportShell = (id, command, running) => {
+    if (running) shellRuns.set(id, { id, source: 'Monday', command })
+    else if (!shellRuns.delete(id)) return
+    broadcast({ type: 'shell_runs', shellRuns: activeShellRuns() })
+  }
   for (const p of recentPlans(20).reverse()) {
     // A plan that was mid-run when the bridge stopped cannot pick up where it
     // left off safely; show it as paused so you decide what happens next.
@@ -301,7 +308,10 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
         } else if (!PLAN_TOOLS[step.tool]?.lane) {
           // A machine tool: no model involved. Recorded in Activity like any tool call.
           output = await jobs.recordTool({ name: step.tool, input: inputs, from: 'plan' }, () =>
-            runTool(step, inputs, { signal }),
+            runTool(step, inputs, {
+              signal,
+              onShellState: (running) => reportShell(`${p.id}:${step.id}:${r.attempts}`, inputs.command, running),
+            }),
           )
         } else {
           const lane = PLAN_TOOLS[step.tool]?.lane
@@ -345,5 +355,5 @@ export function createPlans({ jobs, broadcast, claudeModel, handoffs = null }) {
   const list = () => [...plans.values()].sort((a, b) => b.updated - a.updated).slice(0, 20).map(view)
   const status = (id) => view(get(id))
 
-  return { create, replan, answer, addReview, propose, update, run, next, decide, cancel, list, status }
+  return { create, replan, answer, addReview, propose, update, run, next, decide, cancel, list, status, activeShellRuns }
 }
