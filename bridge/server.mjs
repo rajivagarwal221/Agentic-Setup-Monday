@@ -25,7 +25,9 @@ import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { configured as configuredModels, modelsServer } from './models.mjs'
-import { laptopAvailable, laptopServer } from './laptop.mjs'
+import { laptopAvailable, laptopServer, openUrl } from './laptop.mjs'
+import { playRequest, playTarget } from './quick-play.mjs'
+import { ACTION_MODEL, actionRequest, actionTurn, agentTools } from './action-agent.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -58,7 +60,7 @@ import { createBrain, SECRET, OPENER_MARK } from './brain.mjs'
 import { proxy as llamaProxy, hold as holdLocalModel } from './llama.mjs'
 import { hermesChat, hermesIsBrain, hermesOnLocalModel } from './hermes.mjs'
 import { groqRelay } from './groq.mjs'
-import { benchOnRefusal, lanes as laneList, route, runCheap } from './router.mjs'
+import { benchOnRefusal, lanes as laneList, namedLane, route, runCheap } from './router.mjs'
 import { runCliLane } from './clis.mjs'
 import { bridgeToken, createJobs, JOB_LANES, tokenOk } from './jobs.mjs'
 import { createPlans } from './planrun.mjs'
@@ -1746,6 +1748,66 @@ wss.on('connection', (socket) => {
   }
 
   /** One turn on a non-agent lane (local, free, or a CLI). Falls back to Claude if it fails. */
+  /**
+   * One request on the action agent (bridge/action-agent.mjs). Returns true
+   * when the turn is finished here (done or stopped), false when the agent
+   * could not do it and the request should be routed as before.
+   */
+  const actionAgentTurn = async (text, id, memFor) => {
+    const ctrl = new AbortController()
+    cheapAbort = ctrl
+    const started = Date.now()
+    emit('routing_decision', { lane: 'agent', model: process.env.MONDAY_ACTION_MODEL || ACTION_MODEL, reason: 'something to do; action agent', by: 'rules', ms: 0 })
+    try {
+      const chrome = !DISABLED.has('browser') && (await chromeAvailable().catch(() => false))
+      const r = await actionTurn({
+        prompt: text,
+        history: recent,
+        memory: memFor('agent'),
+        signal: ctrl.signal,
+        tools: agentTools({ disabled: DISABLED, chrome, signal: ctrl.signal }),
+        // A step without standing permission waits for your yes in the HUD.
+        // No answer in 90 s counts as no.
+        approve: async (name, args) => {
+          try {
+            const reply = await ask('desktop_approval', { name, text: JSON.stringify(args, null, 2) }, 90_000)
+            return reply.approved === true && answering === id && cancelledAsk !== id && !ctrl.signal.aborted
+          } catch {
+            return false
+          }
+        },
+        onModel: (m) => console.log(`[monday] agent model call ${m.ms} ms${m.tokens ? `, ${m.tokens} tokens` : ''}${m.model ? ` (${m.model})` : ''}`),
+        onTool: (phase, t) => {
+          if (phase === 'start') {
+            emit('tool_use', { id: t.id, name: t.name, input: t.input })
+            sendTurn({ type: 'tool', name: t.name })
+          } else emit('tool_result', { tool_use_id: t.id, is_error: t.isError, content: t.content, ms: t.ms, truncated: false }, t.id)
+        },
+      })
+      if (ctrl.signal.aborted || answering !== id) throw new Error('aborted')
+      emit('assistant_text', { key: `agent:${id}`, text: r.text })
+      sendTurn({ type: 'text', delta: r.text })
+      sendTurn({ type: 'done', text: r.text, costUsd: 0 })
+      emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+      remember(text, r.text, 'agent')
+      unseen.push({ q: text, a: r.text })
+      if (unseen.length > 4) unseen.shift()
+      return true
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        emit('cancelled', {})
+        emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+        return true
+      }
+      const message = String(err?.message ?? err)
+      console.warn(`[monday] action agent could not finish (${message.slice(0, 160)}); routing normally`)
+      emit('error', { message: `Action agent: ${message.slice(0, 200)}; handing over` })
+      return false
+    } finally {
+      if (cheapAbort === ctrl) cheapAbort = null
+    }
+  }
+
   const cheapTurn = async (decision, text, memFor = () => '') => {
     const ctrl = new AbortController()
     cheapAbort = ctrl
@@ -2282,6 +2344,40 @@ wss.on('connection', (socket) => {
           })
           if (agent) episodeTold = true
           return r.block
+        }
+        // A lane you picked, or named in the request, is always respected.
+        const chosen = override && override !== 'auto' ? override : namedLane(text)?.lane
+        // "Play X (on YouTube/Spotify)" needs no model: open it now. Falls
+        // through to routing if the lookup or the opening fails.
+        const play = !chosen && !DISABLED.has('laptop') && laptopAvailable() ? playRequest(text) : null
+        if (play) {
+          const started = Date.now()
+          try {
+            const target = await playTarget(play)
+            if (answering !== id) return
+            await openUrl(target.url)
+            emit('routing_decision', { lane: 'quick', model: null, reason: `play request; opened ${play.service} directly`, by: 'rules', ms: Date.now() - started })
+            emit('assistant_text', { key: `quick:${id}`, text: target.say })
+            sendTurn({ type: 'text', delta: target.say })
+            sendTurn({ type: 'done', text: target.say, costUsd: 0 })
+            emit('usage', { in: null, out: null, ms: Date.now() - started, costUsd: 0 })
+            remember(text, target.say, 'quick')
+            return
+          } catch (err) {
+            console.warn(`[monday] quick play failed (${err?.message ?? err}); routing normally`)
+          }
+        }
+        // Anything else to do online or on the laptop: the action agent, on
+        // Groq's free API. If it cannot finish, routing carries on as before.
+        // MONDAY_ACTION_AGENT=0 switches it off.
+        if (
+          !chosen &&
+          process.env.MONDAY_ACTION_AGENT !== '0' &&
+          (process.env.GROQ_API_KEY || process.env.GROQ_API_KEY_2) &&
+          actionRequest(text)
+        ) {
+          if (await actionAgentTurn(text, id, memFor)) return
+          if (answering !== id) return
         }
         let decision
         try {

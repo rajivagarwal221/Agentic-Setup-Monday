@@ -62,6 +62,35 @@ export function openRouterFree(env = process.env) {
 }
 
 /**
+ * One chat completion for the bridge's own use (the action agent), with the
+ * same key rotation and step-down as the relay. Returns the parsed response.
+ * Throws with the status in the message, so a 429 on every key reads as one.
+ */
+export async function groqChat(body, { env = process.env, fetcher = fetch, signal } = {}) {
+  if (!keyOrder(env).length) throw new Error('no Groq key: set GROQ_API_KEY in .env.local')
+  const tries = modelOrder(body.model, env).flatMap((m) => keyOrder(env, Date.now(), m).map(([name, key]) => ({ m, name, key })))
+  let last = ''
+  for (const { m, name, key } of tries) {
+    if ((resting.get(`${m}|${name}`) ?? 0) > Date.now() && tries.length > 1) continue
+    const res = await fetcher(`${GROQ}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ ...body, model: m }),
+      // A request Groq never answers must not hold the turn: fall back instead.
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000),
+    })
+    if (res.ok) return res.json()
+    last = `Groq ${res.status}: ${(await res.text()).slice(0, 300)}`
+    if (res.status === 429) {
+      resting.set(`${m}|${name}`, Date.now() + REST_MS)
+      continue
+    }
+    throw new Error(last)
+  }
+  throw new Error(last || 'Groq 429: every key is resting')
+}
+
+/**
  * Relays one /groq/v1/... request. `body` is the raw request body. The caller
  * has already checked the bridge token. Streams the answer through as it comes.
  */

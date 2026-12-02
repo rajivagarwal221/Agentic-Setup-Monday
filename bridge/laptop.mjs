@@ -97,6 +97,32 @@ const guard = (fn) => async (args) => {
 
 export const laptopAvailable = () => process.platform === 'win32'
 
+/*
+ * Plain functions for the bridge's own callers (quick play, the action
+ * agent), outside the MCP server. Same constant scripts; the argument still
+ * travels in $env:MONDAY_ARG.
+ */
+
+/** Opens a web address in the default browser. Throws if Windows would not. */
+export async function openUrl(url) {
+  if (!/^https:\/\//i.test(url)) throw new Error('Only https addresses are opened directly.')
+  const out = await run(OPEN_TARGET, url)
+  if (!out.startsWith('OPENED')) throw new Error(`Windows did not open ${url}`)
+}
+
+/** Opens an installed application by name. Resolves to the name it matched. */
+export async function openApp(name) {
+  const out = await run(OPEN_APP, name)
+  if (!out.startsWith('OPENED')) throw new Error(`No installed application matches "${name}".`)
+  return out.slice(7)
+}
+
+/** Open windows as "process — title" lines. */
+export const listWindows = () => run(LIST_WINDOWS)
+
+/** CPU, memory, disk, battery and uptime as text lines. */
+export const laptopStatus = () => run(STATUS)
+
 export function laptopServer({ allowWrites = false } = {}) {
   const looking = [
     tool(

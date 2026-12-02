@@ -63,7 +63,10 @@ function ToolCall({ use, events }: { use: MondayEvent; events: MondayEvent[] }) 
           {state === 'running' ? '◌' : state === 'error' ? '✕' : '✓'}
         </span>
         <span className="act-tool-name">{String(use.data.name ?? 'tool')}</span>
-        <span className="act-tool-state">{state}</span>
+        <span className="act-tool-state">
+          {state}
+          {typeof result?.data.ms === 'number' ? ` · ${(result.data.ms / 1000).toFixed(1)}s` : ''}
+        </span>
       </summary>
       <div className="act-tool-body">
         <div className="act-label">Input</div>
