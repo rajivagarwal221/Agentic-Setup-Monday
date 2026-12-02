@@ -378,5 +378,9 @@ export function actionRequest(text) {
   if (/\b(?:camera|screen|screenshot|look at|see me|what do you see|holding|email|e-mail|inbox|mail|calendar|meeting|remind|whatsapp message|send (?:a )?message)\b/i.test(t)) return false
   if (playRequest(t)) return true
   const req = t.replace(/^(?:(?:hey|ok|okay)\s+)?(?:monday[,!.]?\s+)?(?:please\s+|(?:can|could|would|will) you\s+(?:please\s+)?)*/i, '')
-  return /^(?:open|launch|start|close|quit|play|put on|search|google|look up|find|locate|download|go to|navigate to|show me|check|read|summari[sz]e (?:this|the) (?:page|site|article)|run|switch to|focus|bring up|list|what(?:'s| is) (?:my )?(?:battery|cpu|memory|disk))\b/i.test(req)
+  if (/^(?:open|launch|start|close|quit|play|put on|search|google|look up|find|locate|download|go to|navigate to|show me|check|read|summari[sz]e (?:this|the) (?:page|site|article)|run|switch to|focus|bring up|list|what(?:'s| is) (?:my )?(?:battery|cpu|memory|disk))\b/i.test(req)) return true
+  // Questions about where your own things are: "where is my AHAAR report?",
+  // "where did I save the invoice", "do I have a file called …". Measured
+  // 2026-12-02: Hermes spent 79 s on the first and gave up.
+  return /^(?:where(?:'s| is| are)\s+(?:my|the|our)\b|where did i (?:save|put|keep|download)|do i (?:still )?have (?:a|any|the|my)\b.*\b(?:file|folder|pdf|doc|document|photo|picture|video|report|resume|cv|presentation|ppt|sheet|spreadsheet|zip|notes?)\b)/i.test(req)
 }

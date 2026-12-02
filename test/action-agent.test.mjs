@@ -10,10 +10,11 @@ test('requests to do something go to the agent; eyes, mail and chat do not', () 
   for (const t of [
     'play lofi on YouTube', 'Open Spotify', 'search for cheap flights to Goa', 'find my resume pdf',
     'Hey Monday, can you download the Node.js installer', "what's my battery", 'close Notepad', 'go to github.com',
+    'Where is my AHAAR report?', 'where did I save the invoice', 'Do I have a PDF of my marksheet?',
   ]) assert.equal(actionRequest(t), true, t)
   for (const t of [
     'what do you see on the camera', 'take a screenshot', 'check my email', 'add a meeting to my calendar',
-    'how are you', 'explain recursion', 'write a poem about rain', '',
+    'how are you', 'explain recursion', 'write a poem about rain', 'where is Mumbai', '',
   ]) assert.equal(actionRequest(t), false, t)
 })
 
